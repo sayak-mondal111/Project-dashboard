@@ -82,6 +82,8 @@ export default function ProjectsClient({
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [importingCsv, setImportingCsv] = useState(false);
+  const [sheetUrl, setSheetUrl] = useState('');
+  const [fetchingSheet, setFetchingSheet] = useState(false);
   const [syncingLabels, setSyncingLabels] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
@@ -436,6 +438,104 @@ export default function ProjectsClient({
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
+            <input
+              type="url"
+              placeholder="Paste Google Sheet URL..."
+              value={sheetUrl}
+              onChange={(e) => setSheetUrl(e.target.value)}
+              style={{
+                padding: '0.42rem 0.65rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border)',
+                background: 'var(--surface)',
+                color: 'var(--text)',
+                fontSize: '0.84rem',
+                minWidth: '210px',
+              }}
+            />
+            <button
+              type="button"
+              className="btn"
+              disabled={fetchingSheet || !sheetUrl.trim()}
+              onClick={async () => {
+                setFetchingSheet(true);
+                setFeedback(null);
+                try {
+                  const res = await fetch('/api/projects/import-sheet', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ sheetUrl }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) throw new Error(data.error || 'Failed to fetch sheet');
+                  let imported = 0;
+                  for (const { name: sName, rows } of data.sheets || []) {
+                    const sLower = sName.toLowerCase();
+                    let curCat = sLower.includes('dev') ? 'development' : 'seo';
+                    let curStatus = sLower.includes('stop') || sLower.includes('hold')
+                      ? 'On Hold'
+                      : sLower.includes('complete') || sLower.includes('done') || sLower.includes('handover')
+                        ? 'Completed'
+                        : 'In Progress';
+                    let curHandover = sLower.includes('handover');
+                    for (const cols of rows) {
+                      const joined = cols.map((c) => String(c || '').trim()).filter(Boolean).join(' ').toLowerCase();
+                      if (!joined) continue;
+                      if (joined.includes('development ongoing')) { curCat = 'development'; curStatus = 'In Progress'; curHandover = false; continue; }
+                      if (joined.includes('development complete')) { curCat = 'development'; curStatus = 'Completed'; curHandover = false; continue; }
+                      if (joined.startsWith('stop project') || joined === 'hold') { curCat = 'seo'; curStatus = 'On Hold'; curHandover = false; continue; }
+                      if (joined.startsWith('handover project') || joined === 'handover') { curCat = 'seo'; curStatus = 'Completed'; curHandover = true; continue; }
+                      const first = String(cols[0] || '').trim().toLowerCase();
+                      const second = String(cols[1] || '').trim().toLowerCase();
+                      if (first === 'sow' || first === 'project name' || second === 'url') continue;
+                      const name = curCat === 'development'
+                        ? String(cols[0] || cols[1] || '').trim()
+                        : String(cols[1] || cols[0] || '').trim();
+                      if (!name) continue;
+                      const rowStatusRaw = String(cols[2] || '').trim().toLowerCase();
+                      let status = curStatus;
+                      if (rowStatusRaw === 'done' || rowStatusRaw === 'completed') status = 'Completed';
+                      else if (rowStatusRaw === 'hold' || rowStatusRaw === 'stop' || rowStatusRaw === 'stopped') status = 'On Hold';
+                      else if (rowStatusRaw === 'working on' || rowStatusRaw === 'ongoing') status = 'In Progress';
+                      const team = String(cols[4] || '').trim();
+                      const sow = String(cols[0] || '').trim();
+                      const descParts = [];
+                      if (curCat === 'seo' && sow) descParts.push(`SOW: ${sow}`);
+                      if (curHandover) descParts.push('Handover Project');
+                      const saveRes = await fetch('/api/projects', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          name,
+                          category: curCat,
+                          status,
+                          priority: 'Medium',
+                          assignedMembers: team,
+                          description: descParts.join(' | '),
+                        }),
+                      });
+                      if (saveRes.ok) imported += 1;
+                    }
+                  }
+                  const listRes = await fetch('/api/projects');
+                  if (listRes.ok) {
+                    const listData = await listRes.json();
+                    if (Array.isArray(listData.projects)) setProjects(listData.projects);
+                  }
+                  setSheetUrl('');
+                  setFeedback({ type: 'success', text: `Imported ${imported} projects from Google Sheet.` });
+                } catch (err) {
+                  setFeedback({ type: 'error', text: err?.message || 'Failed to fetch Google Sheet.' });
+                } finally {
+                  setFetchingSheet(false);
+                }
+              }}
+            >
+              {fetchingSheet ? 'Fetching...' : 'Fetch Sheet'}
+            </button>
           </div>
 
           <label className="btn" style={{ cursor: importingCsv ? 'wait' : 'pointer', margin: 0 }}>
