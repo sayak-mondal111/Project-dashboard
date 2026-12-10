@@ -105,12 +105,14 @@ async function upsertClient({
   return inserted[0]?.id || null;
 }
 
-export async function listAllProjects() {
+export async function listAllProjects(userId = null) {
   if (!getDbConfig().configured) {
     return [];
   }
 
   try {
+    const userFilter = userId ? 'AND p.created_by = ?' : '';
+    const params = userId ? [userId] : [];
     const rows = await query(
       `SELECT p.id, p.name, p.category, p.description, p.status, p.priority,
               p.start_date, p.expected_completion_date, p.assigned_members,
@@ -123,8 +125,9 @@ export async function listAllProjects() {
               ) AS tagged_email_count
        FROM projects p
        LEFT JOIN clients c ON c.id = p.client_id
-       WHERE p.is_archived = 0
-       ORDER BY p.updated_at DESC, p.name ASC`
+       WHERE p.is_archived = 0 ${userFilter}
+       ORDER BY p.updated_at DESC, p.name ASC`,
+      params
     );
     return rows;
   } catch {
@@ -138,7 +141,7 @@ export async function GET(request) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
-  const projects = await listAllProjects();
+  const projects = await listAllProjects(session.userId);
   return NextResponse.json({ projects });
 }
 
