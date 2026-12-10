@@ -80,6 +80,7 @@ export default function ProjectsClient({
   const [searchQuery, setSearchQuery] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [importingCsv, setImportingCsv] = useState(false);
   const [syncingLabels, setSyncingLabels] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
@@ -435,6 +436,90 @@ export default function ProjectsClient({
               onChange={(e) => setSearchQuery(e.target.value)}
             />
           </div>
+
+          <label className="btn" style={{ cursor: importingCsv ? 'wait' : 'pointer', margin: 0 }}>
+            <span>{importingCsv ? 'Importing CSV...' : 'Upload CSV'}</span>
+            <input
+              type="file"
+              accept=".csv,text/csv"
+              style={{ display: 'none' }}
+              disabled={importingCsv}
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (!file) return;
+                setImportingCsv(true);
+                setFeedback(null);
+                try {
+                  const text = await file.text();
+                  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+                  if (lines.length < 2) throw new Error('CSV must have a header row and at least 1 project row.');
+                  const parseRow = (row) => {
+                    const cols = [];
+                    let cur = '';
+                    let inQ = false;
+                    for (let i = 0; i < row.length; i++) {
+                      const ch = row[i];
+                      if (ch === '"') inQ = !inQ;
+                      else if (ch === ',' && !inQ) { cols.push(cur.trim()); cur = ''; }
+                      else cur += ch;
+                    }
+                    cols.push(cur.trim());
+                    return cols;
+                  };
+                  const headers = parseRow(lines[0]).map((h) => h.toLowerCase());
+                  const idx = (keys) => headers.findIndex((h) => keys.some((k) => h.includes(k)));
+                  const nameIdx = idx(['project', 'url', 'name']);
+                  const catIdx = idx(['category', 'sow']);
+                  const statusIdx = idx(['status']);
+                  const teamIdx = idx(['team', 'assign']);
+                  const clientIdx = idx(['client name', 'client']);
+                  const emailIdx = idx(['email']);
+                  const phoneIdx = idx(['phone']);
+                  let imported = 0;
+                  for (const line of lines.slice(1)) {
+                    const cols = parseRow(line);
+                    const name = (nameIdx >= 0 ? cols[nameIdx] : cols[0] || '').trim();
+                    if (!name) continue;
+                    const rawCat = (catIdx >= 0 ? cols[catIdx] : '').toLowerCase();
+                    const category = rawCat.includes('dev') || rawCat.includes('website') || rawCat.includes('landing') ? 'development' : 'seo';
+                    const rawStatus = (statusIdx >= 0 ? cols[statusIdx] : '').toLowerCase();
+                    const status = rawStatus.includes('done') || rawStatus.includes('complete') || rawStatus.includes('handover')
+                      ? 'Completed'
+                      : rawStatus.includes('stop') || rawStatus.includes('hold')
+                        ? 'On Hold'
+                        : 'In Progress';
+                    const res = await fetch('/api/projects', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        name,
+                        category,
+                        status,
+                        priority: 'Medium',
+                        assignedMembers: teamIdx >= 0 ? cols[teamIdx] : '',
+                        clientName: clientIdx >= 0 ? cols[clientIdx] : '',
+                        clientEmails: emailIdx >= 0 && cols[emailIdx] ? [cols[emailIdx]] : [],
+                        clientPhone: phoneIdx >= 0 ? cols[phoneIdx] : '',
+                        description: rawStatus.includes('handover') ? 'Handover Project' : '',
+                      }),
+                    });
+                    if (res.ok) imported += 1;
+                  }
+                  const listRes = await fetch('/api/projects');
+                  if (listRes.ok) {
+                    const listData = await listRes.json();
+                    if (Array.isArray(listData.projects)) setProjects(listData.projects);
+                  }
+                  setFeedback({ type: 'success', text: `Imported ${imported} projects from CSV.` });
+                } catch (err) {
+                  setFeedback({ type: 'error', text: err?.message || 'Failed to import CSV.' });
+                } finally {
+                  setImportingCsv(false);
+                }
+              }}
+            />
+          </label>
 
           <button
             type="button"
