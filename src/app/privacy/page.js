@@ -36,11 +36,21 @@ export default function PrivacyPolicyPage() {
       </section>
 
       <section style={{ marginBottom: '1.5rem' }}>
-        <h2 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '0.4rem' }}>2. How We Use Your Data</h2>
+        <h2 style={{ fontSize: '1.2rem', fontWeight: 600, marginBottom: '0.4rem' }}>2. How We Use Your Data &amp; Google API Limited Use</h2>
         <p>
           Your data is used strictly to provide project management, task tracking, client communication analytics, and
           email workflow features inside ProjectHub. We do not sell, rent, or share your personal data or Gmail
-          contents with third parties for advertising or marketing.
+          contents with third parties for advertising or marketing. ProjectHub&apos;s use and transfer to any other app
+          of information received from Google APIs will adhere to the{' '}
+          <a
+            href="https://developers.google.com/terms/api-services-user-data-policy"
+            target="_blank"
+            rel="noreferrer"
+            style={{ color: '#2563eb' }}
+          >
+            Google API Services User Data Policy
+          </a>
+          , including the Limited Use requirements.
         </p>
       </section>
 
