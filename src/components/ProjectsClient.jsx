@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import * as XLSX from 'xlsx';
 import Link from 'next/link';
 import {
   AlertCircle,
@@ -438,10 +439,10 @@ export default function ProjectsClient({
           </div>
 
           <label className="btn" style={{ cursor: importingCsv ? 'wait' : 'pointer', margin: 0 }}>
-            <span>{importingCsv ? 'Importing CSV...' : 'Upload CSV'}</span>
+            <span>{importingCsv ? 'Importing...' : 'Upload Excel / CSV'}</span>
             <input
               type="file"
-              accept=".csv,text/csv"
+              accept=".csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
               style={{ display: 'none' }}
               disabled={importingCsv}
               onChange={async (e) => {
@@ -451,23 +452,13 @@ export default function ProjectsClient({
                 setImportingCsv(true);
                 setFeedback(null);
                 try {
-                  const text = await file.text();
-                  const lines = text.split(/\r?\n/).filter((l) => l.trim());
-                  if (lines.length < 2) throw new Error('CSV must have a header row and at least 1 project row.');
-                  const parseRow = (row) => {
-                    const cols = [];
-                    let cur = '';
-                    let inQ = false;
-                    for (let i = 0; i < row.length; i++) {
-                      const ch = row[i];
-                      if (ch === '"') inQ = !inQ;
-                      else if (ch === ',' && !inQ) { cols.push(cur.trim()); cur = ''; }
-                      else cur += ch;
-                    }
-                    cols.push(cur.trim());
-                    return cols;
-                  };
-                  const headers = parseRow(lines[0]).map((h) => h.toLowerCase());
+                  const buf = await file.arrayBuffer();
+                  const wb = XLSX.read(buf, { type: 'array' });
+                  const firstSheet = wb.Sheets[wb.SheetNames[0]];
+                  const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' })
+                    .filter((r) => Array.isArray(r) && r.some((cell) => String(cell).trim() !== ''));
+                  if (rows.length < 2) throw new Error('File must have a header row and at least 1 project row.');
+                  const headers = rows[0].map((h) => String(h || '').trim().toLowerCase());
                   const idx = (keys) => headers.findIndex((h) => keys.some((k) => h.includes(k)));
                   const nameIdx = idx(['project', 'url', 'name']);
                   const catIdx = idx(['category', 'sow']);
@@ -477,13 +468,12 @@ export default function ProjectsClient({
                   const emailIdx = idx(['email']);
                   const phoneIdx = idx(['phone']);
                   let imported = 0;
-                  for (const line of lines.slice(1)) {
-                    const cols = parseRow(line);
-                    const name = (nameIdx >= 0 ? cols[nameIdx] : cols[0] || '').trim();
+                  for (const cols of rows.slice(1)) {
+                    const name = String(nameIdx >= 0 ? cols[nameIdx] : cols[0] || '').trim();
                     if (!name) continue;
-                    const rawCat = (catIdx >= 0 ? cols[catIdx] : '').toLowerCase();
+                    const rawCat = String(catIdx >= 0 ? cols[catIdx] : '').toLowerCase();
                     const category = rawCat.includes('dev') || rawCat.includes('website') || rawCat.includes('landing') ? 'development' : 'seo';
-                    const rawStatus = (statusIdx >= 0 ? cols[statusIdx] : '').toLowerCase();
+                    const rawStatus = String(statusIdx >= 0 ? cols[statusIdx] : '').toLowerCase();
                     const status = rawStatus.includes('done') || rawStatus.includes('complete') || rawStatus.includes('handover')
                       ? 'Completed'
                       : rawStatus.includes('stop') || rawStatus.includes('hold')
@@ -497,10 +487,10 @@ export default function ProjectsClient({
                         category,
                         status,
                         priority: 'Medium',
-                        assignedMembers: teamIdx >= 0 ? cols[teamIdx] : '',
-                        clientName: clientIdx >= 0 ? cols[clientIdx] : '',
-                        clientEmails: emailIdx >= 0 && cols[emailIdx] ? [cols[emailIdx]] : [],
-                        clientPhone: phoneIdx >= 0 ? cols[phoneIdx] : '',
+                        assignedMembers: teamIdx >= 0 ? String(cols[teamIdx] || '') : '',
+                        clientName: clientIdx >= 0 ? String(cols[clientIdx] || '') : '',
+                        clientEmails: emailIdx >= 0 && cols[emailIdx] ? [String(cols[emailIdx]).trim()] : [],
+                        clientPhone: phoneIdx >= 0 ? String(cols[phoneIdx] || '') : '',
                         description: rawStatus.includes('handover') ? 'Handover Project' : '',
                       }),
                     });
@@ -511,9 +501,9 @@ export default function ProjectsClient({
                     const listData = await listRes.json();
                     if (Array.isArray(listData.projects)) setProjects(listData.projects);
                   }
-                  setFeedback({ type: 'success', text: `Imported ${imported} projects from CSV.` });
+                  setFeedback({ type: 'success', text: `Imported ${imported} projects from ${file.name}.` });
                 } catch (err) {
-                  setFeedback({ type: 'error', text: err?.message || 'Failed to import CSV.' });
+                  setFeedback({ type: 'error', text: err?.message || 'Failed to import file.' });
                 } finally {
                   setImportingCsv(false);
                 }
