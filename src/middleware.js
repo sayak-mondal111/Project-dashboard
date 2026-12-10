@@ -11,7 +11,13 @@ function isPublicPath(pathname) {
     return true;
   }
 
-  if (pathname === '/login' || pathname === '/env-check' || pathname === '/privacy' || pathname === '/terms') {
+  if (
+    pathname === '/login' ||
+    pathname === '/env-check' ||
+    pathname === '/privacy' ||
+    pathname === '/terms' ||
+    pathname === '/google10d367355ce3eedc.html'
+  ) {
     return true;
   }
 
