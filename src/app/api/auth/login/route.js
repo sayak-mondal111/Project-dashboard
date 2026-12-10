@@ -38,7 +38,7 @@ export async function POST(request) {
     }
 
     const existing = await query(
-      'SELECT id, email, name, avatar_url, password_hash FROM users WHERE LOWER(email) = ? LIMIT 1',
+      'SELECT id, email, name, password_hash FROM users WHERE LOWER(email) = ? LIMIT 1',
       [email]
     );
 
@@ -57,7 +57,7 @@ export async function POST(request) {
         ]);
       } else {
         const inserted = await query(
-          'INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?) RETURNING id, email, name, avatar_url',
+          'INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?) RETURNING id, email, name',
           [email, name || email.split('@')[0], pwdHash]
         );
         user = inserted[0];
@@ -72,7 +72,7 @@ export async function POST(request) {
       userId: user.id,
       email: user.email,
       name: user.name || user.email.split('@')[0],
-      avatarUrl: user.avatar_url || null,
+      avatarUrl: null,
       gmailConnected: false,
       gmailAddress: null,
     });
