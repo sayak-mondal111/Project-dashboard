@@ -11,7 +11,7 @@ function isPublicPath(pathname) {
     return true;
   }
 
-  if (pathname === '/login' || pathname === '/env-check') {
+  if (pathname === '/login' || pathname === '/env-check' || pathname === '/privacy') {
     return true;
   }
 
