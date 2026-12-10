@@ -471,8 +471,10 @@ export default function ProjectsClient({
                   });
                   const data = await res.json();
                   if (!res.ok) throw new Error(data.error || 'Failed to fetch sheet');
+                  const targetSheets = (data.sheets || []).filter((s) => s.name.toLowerCase().includes('project'));
+                  const sheetsToImport = targetSheets.length > 0 ? targetSheets : (data.sheets || []).slice(0, 1);
                   let imported = 0;
-                  for (const { name: sName, rows } of data.sheets || []) {
+                  for (const { name: sName, rows } of sheetsToImport) {
                     const sLower = sName.toLowerCase();
                     let curCat = sLower.includes('dev') ? 'development' : 'seo';
                     let curStatus = sLower.includes('stop') || sLower.includes('hold')
@@ -554,9 +556,11 @@ export default function ProjectsClient({
                 try {
                   const buf = await file.arrayBuffer();
                   const wb = XLSX.read(buf, { type: 'array' });
+                  const targetSheetNames = wb.SheetNames.filter((n) => n.toLowerCase().includes('project'));
+                  const sheetsToImport = targetSheetNames.length > 0 ? targetSheetNames : wb.SheetNames.slice(0, 1);
                   let imported = 0;
 
-                  for (const sheetName of wb.SheetNames) {
+                  for (const sheetName of sheetsToImport) {
                     const sheet = wb.Sheets[sheetName];
                     const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
                       .filter((r) => Array.isArray(r) && r.some((cell) => String(cell).trim() !== ''));
