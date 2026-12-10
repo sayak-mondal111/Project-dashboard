@@ -454,47 +454,70 @@ export default function ProjectsClient({
                 try {
                   const buf = await file.arrayBuffer();
                   const wb = XLSX.read(buf, { type: 'array' });
-                  const firstSheet = wb.Sheets[wb.SheetNames[0]];
-                  const rows = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' })
-                    .filter((r) => Array.isArray(r) && r.some((cell) => String(cell).trim() !== ''));
-                  if (rows.length < 2) throw new Error('File must have a header row and at least 1 project row.');
-                  const headers = rows[0].map((h) => String(h || '').trim().toLowerCase());
-                  const idx = (keys) => headers.findIndex((h) => keys.some((k) => h.includes(k)));
-                  const nameIdx = idx(['project', 'url', 'name']);
-                  const catIdx = idx(['category', 'sow']);
-                  const statusIdx = idx(['status']);
-                  const teamIdx = idx(['team', 'assign']);
-                  const clientIdx = idx(['client name', 'client']);
-                  const emailIdx = idx(['email']);
-                  const phoneIdx = idx(['phone']);
                   let imported = 0;
-                  for (const cols of rows.slice(1)) {
-                    const name = String(nameIdx >= 0 ? cols[nameIdx] : cols[0] || '').trim();
-                    if (!name) continue;
-                    const rawCat = String(catIdx >= 0 ? cols[catIdx] : '').toLowerCase();
-                    const category = rawCat.includes('dev') || rawCat.includes('website') || rawCat.includes('landing') ? 'development' : 'seo';
-                    const rawStatus = String(statusIdx >= 0 ? cols[statusIdx] : '').toLowerCase();
-                    const status = rawStatus.includes('done') || rawStatus.includes('complete') || rawStatus.includes('handover')
-                      ? 'Completed'
-                      : rawStatus.includes('stop') || rawStatus.includes('hold')
-                        ? 'On Hold'
+
+                  for (const sheetName of wb.SheetNames) {
+                    const sheet = wb.Sheets[sheetName];
+                    const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
+                      .filter((r) => Array.isArray(r) && r.some((cell) => String(cell).trim() !== ''));
+                    if (rows.length === 0) continue;
+
+                    const sLower = sheetName.toLowerCase();
+                    let curCat = sLower.includes('dev') ? 'development' : 'seo';
+                    let curStatus = sLower.includes('stop') || sLower.includes('hold')
+                      ? 'On Hold'
+                      : sLower.includes('complete') || sLower.includes('done') || sLower.includes('handover')
+                        ? 'Completed'
                         : 'In Progress';
-                    const res = await fetch('/api/projects', {
-                      method: 'POST',
-                      headers: { 'Content-Type': 'application/json' },
-                      body: JSON.stringify({
-                        name,
-                        category,
-                        status,
-                        priority: 'Medium',
-                        assignedMembers: teamIdx >= 0 ? String(cols[teamIdx] || '') : '',
-                        clientName: clientIdx >= 0 ? String(cols[clientIdx] || '') : '',
-                        clientEmails: emailIdx >= 0 && cols[emailIdx] ? [String(cols[emailIdx]).trim()] : [],
-                        clientPhone: phoneIdx >= 0 ? String(cols[phoneIdx] || '') : '',
-                        description: rawStatus.includes('handover') ? 'Handover Project' : '',
-                      }),
-                    });
-                    if (res.ok) imported += 1;
+                    let curHandover = sLower.includes('handover');
+
+                    for (const cols of rows) {
+                      const joined = cols.map((c) => String(c || '').trim()).filter(Boolean).join(' ').toLowerCase();
+                      if (!joined) continue;
+
+                      // Detect section banner rows inside the sheet
+                      if (joined.includes('development ongoing')) { curCat = 'development'; curStatus = 'In Progress'; curHandover = false; continue; }
+                      if (joined.includes('development complete')) { curCat = 'development'; curStatus = 'Completed'; curHandover = false; continue; }
+                      if (joined.startsWith('stop project') || joined === 'hold') { curCat = 'seo'; curStatus = 'On Hold'; curHandover = false; continue; }
+                      if (joined.startsWith('handover project') || joined === 'handover') { curCat = 'seo'; curStatus = 'Completed'; curHandover = true; continue; }
+
+                      // Skip table header rows
+                      const first = String(cols[0] || '').trim().toLowerCase();
+                      const second = String(cols[1] || '').trim().toLowerCase();
+                      if (first === 'sow' || first === 'project name' || second === 'url') continue;
+
+                      // Extract project name (col 1 for SEO URLs, col 0 for Development Project Name)
+                      const name = curCat === 'development'
+                        ? String(cols[0] || cols[1] || '').trim()
+                        : String(cols[1] || cols[0] || '').trim();
+                      if (!name) continue;
+
+                      const rowStatusRaw = String(cols[2] || '').trim().toLowerCase();
+                      let status = curStatus;
+                      if (rowStatusRaw === 'done' || rowStatusRaw === 'completed') status = 'Completed';
+                      else if (rowStatusRaw === 'hold' || rowStatusRaw === 'stop' || rowStatusRaw === 'stopped') status = 'On Hold';
+                      else if (rowStatusRaw === 'working on' || rowStatusRaw === 'ongoing') status = 'In Progress';
+
+                      const team = String(cols[4] || '').trim();
+                      const sow = String(cols[0] || '').trim();
+                      const descParts = [];
+                      if (curCat === 'seo' && sow) descParts.push(`SOW: ${sow}`);
+                      if (curHandover) descParts.push('Handover Project');
+
+                      const res = await fetch('/api/projects', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          name,
+                          category: curCat,
+                          status,
+                          priority: 'Medium',
+                          assignedMembers: team,
+                          description: descParts.join(' | '),
+                        }),
+                      });
+                      if (res.ok) imported += 1;
+                    }
                   }
                   const listRes = await fetch('/api/projects');
                   if (listRes.ok) {
