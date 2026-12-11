@@ -2872,6 +2872,17 @@ body {
   transform: translateY(-1px);
 }
 
+.gm-folder-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.gm-folder-tab {
+  white-space: nowrap;
+}
+
 .card,
 .kpi-card,
 .auth-card {
