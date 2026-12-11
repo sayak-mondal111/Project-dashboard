@@ -2789,11 +2789,56 @@ body.sidebar-collapsed .main-wrapper {
 }
 
 :root[data-theme='dark'] {
-  --bg: #090617;
-  --surface: rgba(23, 18, 48, 0.72);
-  --surface-muted: rgba(38, 30, 74, 0.68);
-  --border: rgba(167, 139, 250, 0.22);
-  --accent: #818cf8;
+  --bg: #070913;
+  --surface: rgba(255, 255, 255, 0.06);
+  --surface-muted: rgba(255, 255, 255, 0.04);
+  --border: rgba(255, 255, 255, 0.14);
+  --text: #f8fafc;
+  --text-muted: #94a3b8;
+  --accent: #38bdf8;
+}
+
+:root[data-theme='dark'] body {
+  background-color: #070913;
+  background-image:
+    radial-gradient(circle at 15% 20%, rgba(139, 92, 246, 0.28) 0%, transparent 40%),
+    radial-gradient(circle at 82% 18%, rgba(56, 189, 248, 0.22) 0%, transparent 38%),
+    radial-gradient(circle at 75% 82%, rgba(236, 72, 153, 0.20) 0%, transparent 42%),
+    radial-gradient(circle at 22% 85%, rgba(245, 158, 11, 0.12) 0%, transparent 40%);
+  background-attachment: fixed;
+  color: #f8fafc;
+}
+
+:root[data-theme='dark'] .card,
+:root[data-theme='dark'] .kpi-card,
+:root[data-theme='dark'] .auth-card {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.03));
+  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 12px 40px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+:root[data-theme='dark'] .sidebar {
+  background: rgba(15, 18, 34, 0.55) !important;
+  backdrop-filter: blur(26px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(180%) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.12) !important;
+}
+
+:root[data-theme='dark'] .topbar {
+  background: rgba(15, 18, 34, 0.45) !important;
+  backdrop-filter: blur(22px) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.10) !important;
+}
+
+:root[data-theme='dark'] .nav-item.active {
+  background: linear-gradient(90deg, rgba(99, 102, 241, 0.75), rgba(56, 189, 248, 0.65)) !important;
+  color: #ffffff !important;
+  box-shadow: 0 4px 20px rgba(56, 189, 248, 0.35);
+  border: 1px solid rgba(255, 255, 255, 0.25);
 }
 
 body {
