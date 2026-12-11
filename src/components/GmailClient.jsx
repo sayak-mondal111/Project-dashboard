@@ -1993,6 +1993,342 @@ export default function GmailClient({
                   </button>
                 );
               })}
+
+              <span className="gm-tab-divider" aria-hidden="true" />
+
+              {WORK_TABS.map((item) => {
+                const Icon = item.icon;
+                const count =
+                  item.id === 'work_pending' ? workCounts.pending : workCounts.completed;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={folder === item.id}
+                    className={`gm-folder-tab work-tab ${folder === item.id ? 'active' : ''}`}
+                    onClick={() => handleFolderChange(item.id)}
+                  >
+                    <Icon size={14} />
+                    <span>{item.label}</span>
+                    <span className="gm-tab-count">{count}</span>
+                  </button>
+                );
+              })}
+
+              <span className="gm-tab-divider" aria-hidden="true" />
+
+              {PM_WORKSPACE_LINKS.map((link) => (
+                <a
+                  key={link.label}
+                  href={link.href}
+                  className="gm-folder-tab"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <span>{link.label}</span>
+                </a>
+              ))}
+            </div>
+
+            <form className="gm-search-form" onSubmit={handleSearchSubmit}>
+              <div className="gm-search-wrap">
+                <Search size={15} />
+                <input
+                  type="search"
+                  className="gm-search-input"
+                  placeholder="Search Gmail (sender, subject)..."
+                  value={searchQuery}
+                  onChange={(e) => {
+                    setSearchQuery(e.target.value);
+                    if (e.target.value === '') {
+                      handleSearch('');
+                    }
+                  }}
+                />
+              </div>
+              <button type="submit" className="btn btn-sm" disabled={loadingList}>
+                Search
+              </button>
+            </form>
+
+            <div className="gm-count-controls">
+              <button
+                type="button"
+                className={`btn btn-sm ${groupThreads ? 'btn-primary' : ''}`}
+                onClick={() => setGroupThreads((prev) => !prev)}
+                title="Group replies in the same conversation"
+              >
+                <Layers size={13} />
+                <span>{groupThreads ? 'Threads: ON' : 'Threads: OFF'}</span>
+              </button>
+
+              <span className="gm-count-text">
+                <strong>{displayedMessages.length}</strong>
+                {displayedMessages.length !== messages.length ? ` of ${messages.length}` : ''}
+                {resultEstimate > messages.length ? ` (~${resultEstimate})` : ''} emails
+              </span>
+
+              {nextPageToken && !loadingAll && (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() =>
+                      fetchBatch({
+                        targetFolder: folder,
+                        targetQuery: searchQuery,
+                        pageToken: nextPageToken,
+                        append: true,
+                      })
+                    }
+                    disabled={loadingMore || loadingList}
+                  >
+                    {loadingMore ? 'Loading...' : '+25 More'}
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={handleLoadAll}
+                    disabled={loadingMore || loadingList}
+                  >
+                    Load All
+                  </button>
+                </>
+              )}
+
+              {loadingAll && (
+                <button type="button" className="btn btn-sm" onClick={handleStopLoadAll}>
+                  <Square size={12} />
+                  <span>Stop ({messages.length})</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Gemini AI Smart Filter Strip */}
+          {geminiConfigured && !folder.startsWith('work_') && messages.length > 0 && (
+            <div className="gm-ai-bar">
+              <div className="gm-ai-controls">
+                <button
+                  type="button"
+                  className="btn btn-sm btn-primary"
+                  onClick={() => handleRunAiFilter('')}
+                  disabled={aiFiltering || loadingList}
+                >
+                  {aiFiltering ? (
+                    <Loader2 size={14} className="spin-icon" />
+                  ) : (
+                    <Sparkles size={14} />
+                  )}
+                  <span>{aiFiltering ? 'Analyzing with Gemini...' : 'AI Categorize & Filter'}</span>
+                </button>
+
+                <form
+                  className="gm-ai-prompt-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleRunAiFilter(aiPrompt);
+                  }}
+                >
+                  <input
+                    type="text"
+                    className="gm-ai-prompt-input"
+                    placeholder="Ask Gemini to filter (e.g. client emails needing reply, invoices)..."
+                    value={aiPrompt}
+                    onChange={(e) => setAiPrompt(e.target.value)}
+                  />
+                  <button
+                    type="submit"
+                    className="btn btn-sm"
+                    disabled={aiFiltering || !aiPrompt.trim()}
+                  >
+                    AI Filter
+                  </button>
+                  {(aiPromptActive || activeAiCategory !== 'ALL') && (
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={handleClearAiFilter}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </form>
+              </div>
+
+              {aiStats.taggedTotal > 0 && (
+                <div className="gm-ai-chips">
+                  <button
+                    type="button"
+                    className={`gm-ai-chip ${activeAiCategory === 'ALL' ? 'active' : ''}`}
+                    onClick={() => setActiveAiCategory('ALL')}
+                  >
+                    All ({messages.length})
+                  </button>
+                  <button
+                    type="button"
+                    className={`gm-ai-chip ${activeAiCategory === 'NEEDS_REPLY' ? 'active' : ''}`}
+                    onClick={() => setActiveAiCategory('NEEDS_REPLY')}
+                  >
+                    Needs Reply ({aiStats.needsReply})
+                  </button>
+                  {Object.entries(aiStats.counts).map(([cat, cnt]) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      className={`gm-ai-chip ${activeAiCategory === cat ? 'active' : ''}`}
+                      onClick={() => setActiveAiCategory(cat)}
+                    >
+                      {cat} ({cnt})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {loadingList && messages.length === 0 ? (
+            <div className="gm-skel-list" aria-label="Loading emails">
+              {Array.from({ length: 8 }).map((_, idx) => (
+                <div key={idx} className="gm-skel-row">
+                  <div className="gm-skel-avatar" />
+                  <div className="gm-skel-line sender" />
+                  <div className="gm-skel-line subj" />
+                  <div className="gm-skel-line dt" />
+                </div>
+              ))}
+            </div>
+          ) : displayedMessages.length === 0 ? (
+            <div className="gm-empty">
+              <div className="gm-empty-icon">
+                <Mail size={24} />
+              </div>
+              <strong>No matching emails</strong>
+              <p>Try clearing the AI filter, switching folders, or adjusting your search.</p>
+            </div>
+          ) : (
+            <div className="gm-rows" role="list">
+              {displayedMessages.map((msg) => {
+                const sender = parseFromHeader(msg.from);
+                const tone = getAvatarTone(sender.email || sender.name);
+                const aiTag = aiTags[msg.id];
+                const rawItem = workItemsMap[msg.id];
+                const workItem = rawItem && rawItem.work_status !== 'ignored' ? rawItem : null;
+                const projectLabel = rawItem?.project_label || null;
+                const workBadge = getWorkBadgeMeta(workItem?.work_status);
+                const slaBadge = getFollowUpSlaBadge(msg, workItem);
+                const isCompleted = workItem?.work_status === 'completed';
+
+                return (
+                  <div
+                    key={msg.id}
+                    role="listitem"
+                    tabIndex={0}
+                    className={`gm-row ${msg.unread ? 'unread' : ''}`}
+                    onClick={() => handleOpenEmail(msg.id, msg.threadId)}
+                    onContextMenu={(e) => handleRowContextMenu(e, msg)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleOpenEmail(msg.id, msg.threadId);
+                      }
+                    }}
+                  >
+                    <div className="gm-row-sender-col">
+                      <div
+                        className="gm-avatar sm"
+                        style={{ backgroundColor: tone.bg, color: tone.fg }}
+                        aria-hidden="true"
+                      >
+                        {getSenderInitials(sender.name)}
+                      </div>
+                      {msg.unread ? <span className="gm-dot" aria-label="Unread" /> : null}
+                      <span className="gm-row-sender-name">
+                        {msg.threadSenders && msg.threadSenders.length > 1
+                          ? msg.threadSenders.slice(0, 2).join(', ')
+                          : sender.name}
+                      </span>
+                      {msg.threadCount > 1 ? (
+                        <span className="gm-thread-count">{msg.threadCount}</span>
+                      ) : null}
+                    </div>
+
+                    <div className="gm-row-main-col">
+                      {projectLabel ? (
+                        <span className="badge badge-info gm-row-ai-badge">
+                          <Tag size={10} />
+                          {projectLabel}
+                        </span>
+                      ) : null}
+                      {workBadge ? (
+                        <span className={`badge ${workBadge.cls} gm-row-ai-badge`}>
+                          {workBadge.label}
+                        </span>
+                      ) : null}
+                      {slaBadge ? (
+                        <span className={`badge ${slaBadge.cls} gm-row-ai-badge`}>
+                          {slaBadge.label}
+                        </span>
+                      ) : null}
+                      {aiTag ? (
+                        <span
+                          className={`badge ${getCategoryBadgeClass(aiTag.category)} gm-row-ai-badge`}
+                          title={aiTag.summary}
+                        >
+                          {aiTag.category}
+                        </span>
+                      ) : null}
+                      {aiTag?.needsReply ? (
+                        <span className="badge badge-warning gm-row-ai-badge">Reply</span>
+                      ) : null}
+                      <span className="gm-row-subject">{msg.subject || '(No Subject)'}</span>
+                      {msg.snippet ? (
+                        <span className="gm-row-snippet"> — {msg.snippet}</span>
+                      ) : null}
+                    </div>
+
+                    <div className="gm-row-actions-col" onClick={(e) => e.stopPropagation()}>
+                      {!workItem ? (
+                        <button
+                          type="button"
+                          className="gm-row-quick-btn"
+                          title="Mark as Pending Work"
+                          disabled={savingWorkId === msg.id}
+                          onClick={() => handleUpdateWorkStatus(msg, 'pending')}
+                        >
+                          <Clock size={12} />
+                          <span>Pending</span>
+                        </button>
+                      ) : !isCompleted ? (
+                        <button
+                          type="button"
+                          className="gm-row-quick-btn complete"
+                          title="Mark as Completed"
+                          disabled={savingWorkId === msg.id}
+                          onClick={() => handleUpdateWorkStatus(msg, 'completed')}
+                        >
+                          <Check size={12} />
+                          <span>Complete</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="gm-row-quick-btn"
+                          title="Reopen as Pending Work"
+                          disabled={savingWorkId === msg.id}
+                          onClick={() => handleUpdateWorkStatus(msg, 'pending')}
+                        >
+                          <Clock size={12} />
+                          <span>Reopen</span>
+                        </button>
+                      )}
+                      <span className="gm-row-date-col">
+                        {formatShortDate(msg.internalDate, msg.date)}
+                      </span>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           )}
 
