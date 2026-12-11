@@ -40,15 +40,24 @@ import AppShell from './AppShell';
 
 const GMAIL_FOLDERS = [
   { id: 'inbox', label: 'Inbox', icon: Inbox },
-  { id: 'unread', label: 'Unread', icon: MailOpen },
-  { id: 'seen', label: 'Seen', icon: Eye },
-  { id: 'sent', label: 'Sent', icon: Send },
-  { id: 'all', label: 'All Mail', icon: Mail },
+  { id: 'sent', label: 'Sent & Archive', icon: Send },
+  { id: 'all', label: 'AI Assistant', icon: Sparkles },
 ];
 
 const WORK_TABS = [
-  { id: 'work_pending', label: 'Reply Pending', icon: Clock },
+  { id: 'work_pending', label: 'Follow-ups', icon: Clock },
   { id: 'work_completed', label: 'Completed', icon: CheckCircle2 },
+];
+
+const PM_WORKSPACE_LINKS = [
+  { href: '/', label: 'Overview' },
+  { href: '/tasks', label: 'My Tasks' },
+  { href: '/projects', label: 'Projects' },
+  { href: '/clients', label: 'Clients' },
+  { href: '/tasks', label: 'Pending Approvals' },
+  { href: '/tasks', label: 'Deadlines' },
+  { href: '/', label: 'Team Workload' },
+  { href: '/reports', label: 'Reports' },
 ];
 
 const REPLY_TONES = [
