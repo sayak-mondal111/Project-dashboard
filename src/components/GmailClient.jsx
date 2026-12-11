@@ -2015,6 +2015,19 @@ export default function GmailClient({
                   </button>
                 );
               })}
+
+              <span className="gm-tab-divider" aria-hidden="true" />
+
+              {PM_WORKSPACE_LINKS.map((link) => (
+                <a
+                  key={link.label}
+                  href={link.href}
+                  className="gm-folder-tab"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <span>{link.label}</span>
+                </a>
+              ))}
             </div>
 
             <form className="gm-search-form" onSubmit={handleSearchSubmit}>
@@ -2316,6 +2329,19 @@ export default function GmailClient({
                   </div>
                 );
               })}
+
+              <span className="gm-tab-divider" aria-hidden="true" />
+
+              {PM_WORKSPACE_LINKS.map((link) => (
+                <a
+                  key={link.label}
+                  href={link.href}
+                  className="gm-folder-tab"
+                  style={{ textDecoration: 'none' }}
+                >
+                  <span>{link.label}</span>
+                </a>
+              ))}
             </div>
           )}
 
