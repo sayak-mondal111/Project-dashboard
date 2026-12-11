@@ -2883,6 +2883,11 @@ body {
   white-space: nowrap;
 }
 
+:root[data-theme='dark'] select option {
+  background-color: #0f172a;
+  color: #f8fafc;
+}
+
 .card,
 .kpi-card,
 .auth-card {
