@@ -58,7 +58,12 @@ export default function DashboardClient({ initialData }) {
   const [summaryFilter, setSummaryFilter] = useState('All');
   const [activeTab, setActiveTab] = useState('overview');
   const [lastSyncedAt, setLastSyncedAt] = useState(() => new Date());
-  const [reminderPopupOpen, setReminderPopupOpen] = useState(false);
+  const [reminderPopupOpen, setReminderPopupOpen] = useState(() =>
+    Boolean(
+      (initialData?.reminders && initialData.reminders.length > 0) ||
+        (initialData?.pmActionCenter && initialData.pmActionCenter.length > 0)
+    )
+  );
 
   // Pop up a pending-work reminder every 30 minutes
   useEffect(() => {
