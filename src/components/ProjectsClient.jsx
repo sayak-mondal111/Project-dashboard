@@ -483,20 +483,26 @@ export default function ProjectsClient({
                         ? 'Completed'
                         : 'In Progress';
                     let curHandover = sLower.includes('handover');
+                    let ignoreSection = false;
                     for (const cols of rows) {
                       const joined = cols.map((c) => String(c || '').trim()).filter(Boolean).join(' ').toLowerCase();
                       if (!joined) continue;
-                      if (joined.includes('development ongoing')) { curCat = 'development'; curStatus = 'In Progress'; curHandover = false; continue; }
-                      if (joined.includes('development complete')) { curCat = 'development'; curStatus = 'Completed'; curHandover = false; continue; }
-                      if (joined.startsWith('stop project') || joined === 'hold') { curCat = 'seo'; curStatus = 'On Hold'; curHandover = false; continue; }
-                      if (joined.startsWith('handover project') || joined === 'handover') { curCat = 'seo'; curStatus = 'Completed'; curHandover = true; continue; }
+                      if (joined.includes('keyword') && (joined.includes('volume') || joined.includes('url') || joined === 'keywords')) {
+                        ignoreSection = true;
+                        continue;
+                      }
+                      if (joined.includes('development ongoing')) { ignoreSection = false; curCat = 'development'; curStatus = 'In Progress'; curHandover = false; continue; }
+                      if (joined.includes('development complete')) { ignoreSection = false; curCat = 'development'; curStatus = 'Completed'; curHandover = false; continue; }
+                      if (joined.startsWith('stop project') || joined === 'hold') { ignoreSection = false; curCat = 'seo'; curStatus = 'On Hold'; curHandover = false; continue; }
+                      if (joined.startsWith('handover project') || joined === 'handover') { ignoreSection = false; curCat = 'seo'; curStatus = 'Completed'; curHandover = true; continue; }
+                      if (ignoreSection) continue;
                       const first = String(cols[0] || '').trim().toLowerCase();
                       const second = String(cols[1] || '').trim().toLowerCase();
-                      if (first === 'sow' || first === 'project name' || second === 'url') continue;
+                      if (first === 'sow' || first === 'project name' || second === 'url' || first === 'keywords') continue;
                       const name = curCat === 'development'
                         ? String(cols[0] || cols[1] || '').trim()
                         : String(cols[1] || cols[0] || '').trim();
-                      if (!name) continue;
+                      if (!name || /^\d+$/.test(name) || /^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(name)) continue;
                       const rowStatusRaw = String(cols[2] || '').trim().toLowerCase();
                       let status = curStatus;
                       if (rowStatusRaw === 'done' || rowStatusRaw === 'completed') status = 'Completed';
