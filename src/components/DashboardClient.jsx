@@ -58,6 +58,18 @@ export default function DashboardClient({ initialData }) {
   const [summaryFilter, setSummaryFilter] = useState('All');
   const [activeTab, setActiveTab] = useState('overview');
   const [lastSyncedAt, setLastSyncedAt] = useState(() => new Date());
+  const [reminderPopupOpen, setReminderPopupOpen] = useState(false);
+
+  // Pop up a pending-work reminder every 30 minutes
+  useEffect(() => {
+    const intervalMs = 30 * 60 * 1000;
+    const popupTimer = setInterval(() => {
+      if ((data.reminders && data.reminders.length > 0) || (data.pmActionCenter && data.pmActionCenter.length > 0)) {
+        setReminderPopupOpen(true);
+      }
+    }, intervalMs);
+    return () => clearInterval(popupTimer);
+  }, [data.reminders, data.pmActionCenter]);
 
   // Auto-refresh dashboard every 60 seconds so data stays live without manual clicks
   useEffect(() => {
@@ -949,6 +961,68 @@ export default function DashboardClient({ initialData }) {
       )}
 
     </div>
+
+    {reminderPopupOpen && (
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="30-Minute Pending Work Reminder"
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 9999,
+          background: 'rgba(2, 6, 23, 0.65)',
+          backdropFilter: 'blur(6px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '1rem',
+        }}
+      >
+        <div className="card" style={{ maxWidth: '540px', width: '100%', maxHeight: '80vh', overflow: 'hidden', display: 'flex', flexDirection: 'column' }}>
+          <div className="card-header">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+              <Clock size={18} style={{ color: '#f59e0b' }} />
+              <div>
+                <h2 className="card-title">Pending Work Reminder</h2>
+                <p className="card-subtitle">30-minute check-in for your open tasks &amp; client replies</p>
+              </div>
+            </div>
+            <button type="button" className="btn btn-sm btn-secondary" onClick={() => setReminderPopupOpen(false)}>
+              Dismiss
+            </button>
+          </div>
+          <div className="card-body" style={{ overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: '0.55rem' }}>
+            {(data.reminders && data.reminders.length > 0 ? data.reminders : data.pmActionCenter || []).slice(0, 10).map((item) => (
+              <Link
+                key={item.id}
+                href={item.href}
+                onClick={() => setReminderPopupOpen(false)}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: '0.75rem',
+                  padding: '0.65rem 0.85rem',
+                  borderRadius: '10px',
+                  border: '1px solid var(--border)',
+                  textDecoration: 'none',
+                  color: 'inherit',
+                }}
+              >
+                <div>
+                  <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>{item.title}</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    {item.project} {item.from ? `• ${item.from}` : ''}
+                  </div>
+                </div>
+                <span className="badge badge-warning">{item.ageLabel || item.status}</span>
+              </Link>
+            ))}
+          </div>
+        </div>
+      </div>
+    )}
     </AppShell>
   );
 }
