@@ -18,13 +18,11 @@ function encodeMimeHeader(value = '') {
   return `=?UTF-8?B?${Buffer.from(clean, 'utf8').toString('base64')}?=`;
 }
 
-function buildRawMimeMessage({ to, subject, bodyText, inReplyTo = '', references = '' }) {
+function buildRawMimeMessage({ to, subject, bodyText, inReplyTo = '', references = '', attachments = [] }) {
   const lines = [
     `To: ${String(to || '').replace(/[\r\n]+/g, ' ').trim()}`,
     `Subject: ${encodeMimeHeader(subject)}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset="UTF-8"',
-    'Content-Transfer-Encoding: base64',
   ];
 
   if (inReplyTo) {
@@ -37,7 +35,28 @@ function buildRawMimeMessage({ to, subject, bodyText, inReplyTo = '', references
     .toString('base64')
     .replace(/(.{76})/g, '$1\r\n');
 
-  const rawEmail = `${lines.join('\r\n')}\r\n\r\n${encodedBody}`;
+  let rawEmail = '';
+  if (Array.isArray(attachments) && attachments.length > 0) {
+    const boundary = `----ProjectHub_${Date.now().toString(36)}`;
+    lines.push(`Content-Type: multipart/mixed; boundary="${boundary}"`);
+    const parts = [
+      `--${boundary}\r\nContent-Type: text/plain; charset="UTF-8"\r\nContent-Transfer-Encoding: base64\r\n\r\n${encodedBody}`,
+    ];
+    for (const att of attachments) {
+      const safeName = String(att.name || 'image.png').replace(/["\r\n]/g, '');
+      const mimeType = String(att.type || 'image/png');
+      const b64 = String(att.base64 || '').replace(/(.{76})/g, '$1\r\n');
+      parts.push(
+        `--${boundary}\r\nContent-Type: ${mimeType}; name="${safeName}"\r\nContent-Disposition: attachment; filename="${safeName}"\r\nContent-Transfer-Encoding: base64\r\n\r\n${b64}`
+      );
+    }
+    rawEmail = `${lines.join('\r\n')}\r\n\r\n${parts.join('\r\n')}\r\n--${boundary}--`;
+  } else {
+    lines.push('Content-Type: text/plain; charset="UTF-8"');
+    lines.push('Content-Transfer-Encoding: base64');
+    rawEmail = `${lines.join('\r\n')}\r\n\r\n${encodedBody}`;
+  }
+
   return Buffer.from(rawEmail, 'utf8')
     .toString('base64')
     .replace(/\+/g, '-')
@@ -58,6 +77,7 @@ export async function POST(request) {
     const bodyText = String(body?.bodyText || '').trim();
     const messageId = typeof body?.messageId === 'string' ? body.messageId.trim() : '';
     const threadId = typeof body?.threadId === 'string' ? body.threadId.trim() : '';
+    const attachments = Array.isArray(body?.attachments) ? body.attachments : [];
     const inReplyTo = typeof body?.inReplyTo === 'string' ? body.inReplyTo.trim() : '';
     const references = typeof body?.references === 'string' ? body.references.trim() : '';
     const senderName = typeof body?.senderName === 'string' ? body.senderName : null;
@@ -83,6 +103,7 @@ export async function POST(request) {
       bodyText,
       inReplyTo,
       references,
+      attachments,
     });
 
     const gmailPayload = { raw };

@@ -280,6 +280,7 @@ export default function GmailClient({
 
   const [connection, setConnection] = useState(initialConnection);
   const [showConnectionDetails, setShowConnectionDetails] = useState(false);
+  const [replyAttachments, setReplyAttachments] = useState([]);
 
   const [folder, setFolder] = useState(safeInitialTab);
   const [searchQuery, setSearchQuery] = useState('');
@@ -1877,11 +1878,47 @@ export default function GmailClient({
                       placeholder={
                         generatingReply
                           ? 'Gemini is drafting your reply...'
-                          : 'AI reply draft will appear here (editable)...'
+                          : 'AI reply draft will appear here (editable — you can also paste images here)...'
                       }
                       value={draftBody}
                       onChange={(e) => setDraftBody(e.target.value)}
+                      onPaste={(e) => {
+                        const items = Array.from(e.clipboardData?.items || []);
+                        for (const item of items) {
+                          if (item.type.startsWith('image/')) {
+                            const file = item.getAsFile();
+                            if (!file) continue;
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              const base64 = String(reader.result || '').split(',')[1] || '';
+                              if (base64) {
+                                setReplyAttachments((prev) => [
+                                  ...prev,
+                                  { name: file.name || `pasted-${Date.now()}.png`, type: file.type, base64 },
+                                ]);
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }
+                      }}
                     />
+                    {replyAttachments.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', marginTop: '0.5rem' }}>
+                        {replyAttachments.map((att, i) => (
+                          <span key={`${att.name}-${i}`} className="badge badge-neutral" style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
+                            <span>{att.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => setReplyAttachments((prev) => prev.filter((_, idx) => idx !== i))}
+                              style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'inherit', fontWeight: 700 }}
+                            >
+                              ×
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <div className="gm-reply-actions">
@@ -1893,6 +1930,31 @@ export default function GmailClient({
                       <Send size={15} />
                       <span>{sendingReply ? 'Sending...' : 'Send Reply via Gmail'}</span>
                     </button>
+                    <label className="btn btn-secondary" style={{ cursor: 'pointer', margin: 0 }}>
+                      <span>Attach File / Image</span>
+                      <input
+                        type="file"
+                        multiple
+                        style={{ display: 'none' }}
+                        onChange={(e) => {
+                          const files = Array.from(e.target.files || []);
+                          e.target.value = '';
+                          for (const file of files) {
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              const base64 = String(reader.result || '').split(',')[1] || '';
+                              if (base64) {
+                                setReplyAttachments((prev) => [
+                                  ...prev,
+                                  { name: file.name, type: file.type || 'application/octet-stream', base64 },
+                                ]);
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                          }
+                        }}
+                      />
+                    </label>
                     <button
                       type="button"
                       className="btn"
