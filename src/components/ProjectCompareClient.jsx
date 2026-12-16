@@ -21,6 +21,27 @@ export default function ProjectCompareClient({
   const [selectedIds, setSelectedIds] = useState(() =>
     projects.slice(0, 3).map((p) => p.id)
   );
+  const [seoProjectQuery, setSeoProjectQuery] = useState('');
+  const [seoReports, setSeoReports] = useState([]);
+  const [loadingReports, setLoadingReports] = useState(false);
+  const [reportError, setReportError] = useState('');
+
+  async function fetchSeoMonthlyReports() {
+    setLoadingReports(true);
+    setReportError('');
+    try {
+      const params = new URLSearchParams();
+      if (seoProjectQuery.trim()) params.set('project', seoProjectQuery.trim());
+      const res = await fetch(`/api/reports/seo-monthly?${params.toString()}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to fetch SEO reports');
+      setSeoReports(data.reports || []);
+    } catch (err) {
+      setReportError(err?.message || 'Could not load SEO monthly reports.');
+    } finally {
+      setLoadingReports(false);
+    }
+  }
 
   const toggleProject = (id) => {
     setSelectedIds((prev) => {
@@ -171,6 +192,108 @@ export default function ProjectCompareClient({
           </div>
         </div>
       )}
+
+      {/* SEO Monthly & GMB Report Comparison (From Gmail) */}
+      <div className="card" style={{ marginTop: '1.25rem' }}>
+        <div className="card-header" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
+          <div>
+            <h2 className="card-title">SEO Monthly &amp; GMB Report Comparison (From Gmail)</h2>
+            <p className="card-subtitle">
+              Fetches &quot;Monthly SEO and GMB Report&quot; emails with full body, images &amp; attachments
+            </p>
+          </div>
+          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+            <input
+              type="text"
+              placeholder="Project name (optional)..."
+              value={seoProjectQuery}
+              onChange={(e) => setSeoProjectQuery(e.target.value)}
+              style={{
+                padding: '0.42rem 0.7rem',
+                borderRadius: '8px',
+                border: '1px solid var(--border)',
+                background: 'var(--surface)',
+                color: 'var(--text)',
+                fontSize: '0.85rem',
+              }}
+            />
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={fetchSeoMonthlyReports}
+              disabled={loadingReports}
+            >
+              {loadingReports ? 'Fetching Reports...' : 'Fetch Monthly SEO Reports'}
+            </button>
+          </div>
+        </div>
+        <div className="card-body">
+          {reportError && <p className="empty-state" style={{ color: '#ef4444' }}>{reportError}</p>}
+          {seoReports.length > 0 ? (
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '1rem' }}>
+              {seoReports.map((rep) => (
+                <div
+                  key={rep.id}
+                  style={{
+                    border: '1px solid var(--border)',
+                    borderRadius: '12px',
+                    padding: '1rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.6rem',
+                    background: 'var(--surface)',
+                  }}
+                >
+                  <div style={{ fontWeight: 700, fontSize: '0.94rem' }}>{rep.subject}</div>
+                  <div style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    {rep.from} • {rep.date}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: '0.84rem',
+                      maxHeight: '220px',
+                      overflowY: 'auto',
+                      padding: '0.6rem',
+                      borderRadius: '8px',
+                      background: 'var(--surface-muted)',
+                      whiteSpace: 'pre-wrap',
+                    }}
+                    dangerouslySetInnerHTML={
+                      rep.bodyHtml
+                        ? { __html: rep.bodyHtml }
+                        : undefined
+                    }
+                  >
+                    {!rep.bodyHtml ? rep.bodyText || '(No body)' : null}
+                  </div>
+                  {rep.attachments && rep.attachments.length > 0 && (
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      {rep.attachments.map((att) => (
+                        <a
+                          key={att.attachmentId}
+                          href={`/api/gmail/messages/${encodeURIComponent(rep.id)}/attachments/${encodeURIComponent(att.attachmentId)}?filename=${encodeURIComponent(att.filename || 'attachment')}&mimeType=${encodeURIComponent(att.mimeType || 'application/octet-stream')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="badge badge-primary"
+                          style={{ textDecoration: 'none' }}
+                        >
+                          📎 {att.filename || 'Attachment'}
+                        </a>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            !reportError && (
+              <p className="empty-state">
+                Click &quot;Fetch Monthly SEO Reports&quot; to load and compare your SEO &amp; GMB report emails.
+              </p>
+            )
+          )}
+        </div>
+      </div>
     </AppShell>
   );
 }
