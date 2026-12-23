@@ -11,6 +11,7 @@ import {
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
@@ -50,6 +51,7 @@ export default function TasksClient({
   const [statusFilter, setStatusFilter] = useState('');
   const [modalOpen, setModalOpen] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [extractingAi, setExtractingAi] = useState(false);
   const [feedback, setFeedback] = useState(null);
 
   const [form, setForm] = useState({
@@ -145,6 +147,27 @@ export default function TasksClient({
     }
   };
 
+  const handleAutoExtractFromGmail = async () => {
+    setExtractingAi(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/tasks/auto-extract', { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to extract tasks from Gmail');
+      if (Array.isArray(data.tasks)) {
+        setTasks(data.tasks);
+      }
+      setFeedback({
+        type: 'success',
+        text: data.message || `Extracted ${data.createdCount || 0} tasks from Gmail.`,
+      });
+    } catch (err) {
+      setFeedback({ type: 'error', text: err.message });
+    } finally {
+      setExtractingAi(false);
+    }
+  };
+
   const handleDelete = async (task) => {
     try {
       const res = await fetch(`/api/tasks?id=${encodeURIComponent(task.id)}`, { method: 'DELETE' });
@@ -213,6 +236,16 @@ export default function TasksClient({
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            className="btn"
+            onClick={handleAutoExtractFromGmail}
+            disabled={extractingAi}
+            title="Scan your pending Gmail emails with Gemini AI and create tasks automatically"
+          >
+            {extractingAi ? <Loader2 size={15} className="spin-icon" /> : <Sparkles size={15} />}
+            <span>{extractingAi ? 'Extracting...' : 'Auto-Extract from Gmail'}</span>
+          </button>
           <button type="button" className="btn btn-primary" onClick={openCreate}>
             <Plus size={16} />
             <span>New Task</span>

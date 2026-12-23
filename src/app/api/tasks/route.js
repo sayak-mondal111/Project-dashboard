@@ -7,8 +7,10 @@ export const dynamic = 'force-dynamic';
 const VALID_STATUSES = ['Pending', 'In Progress', 'Completed', 'On Hold'];
 const VALID_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'];
 
-export async function listAllTasks() {
+export async function listAllTasks(userId = null) {
   if (!getDbConfig().configured) return [];
+  const userClause = userId ? 'WHERE t.created_by = ?' : '';
+  const params = userId ? [userId] : [];
   try {
     return await query(
       `SELECT t.id, t.project_id, t.source_email_id, t.title, t.description, t.assigned_to,
@@ -18,10 +20,12 @@ export async function listAllTasks() {
        FROM tasks t
        JOIN projects p ON p.id = t.project_id
        LEFT JOIN clients c ON c.id = p.client_id
+       ${userClause}
        ORDER BY
          CASE WHEN t.status = 'Completed' THEN 1 ELSE 0 END ASC,
          t.due_date ASC NULLS LAST,
-         t.updated_at DESC`
+         t.updated_at DESC`,
+      params
     );
   } catch {
     try {
@@ -34,7 +38,9 @@ export async function listAllTasks() {
          FROM tasks t
          JOIN projects p ON p.id = t.project_id
          LEFT JOIN clients c ON c.id = p.client_id
-         ORDER BY t.updated_at DESC`
+         ${userClause}
+         ORDER BY t.updated_at DESC`,
+        params
       );
     } catch {
       return [];
@@ -45,7 +51,7 @@ export async function listAllTasks() {
 export async function GET(request) {
   const session = await getSessionFromRequest(request);
   if (!session) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  const tasks = await listAllTasks();
+  const tasks = await listAllTasks(session.userId || null);
   return NextResponse.json({ tasks });
 }
 
@@ -62,11 +68,23 @@ export async function POST(request) {
     if (!title) return NextResponse.json({ error: 'Task title is required.' }, { status: 400 });
 
     let projectId = Number(body?.projectId || 0);
+    if (projectId && session.userId) {
+      const ownCheck = await query(
+        'SELECT id FROM projects WHERE id = ? AND created_by = ? LIMIT 1',
+        [projectId, session.userId]
+      );
+      if (!ownCheck[0]) {
+        return NextResponse.json({ error: 'Selected project not found.' }, { status: 404 });
+      }
+    }
+
     if (!projectId && body?.projectName) {
       const pName = String(body.projectName).trim();
       const found = await query(
-        'SELECT id FROM projects WHERE LOWER(name) = LOWER(?) AND is_archived = 0 LIMIT 1',
-        [pName]
+        session.userId
+          ? 'SELECT id FROM projects WHERE LOWER(name) = LOWER(?) AND is_archived = 0 AND created_by = ? LIMIT 1'
+          : 'SELECT id FROM projects WHERE LOWER(name) = LOWER(?) AND is_archived = 0 LIMIT 1',
+        session.userId ? [pName, session.userId] : [pName]
       );
       if (found[0]) {
         projectId = found[0].id;
@@ -76,8 +94,10 @@ export async function POST(request) {
           [pName, session.userId || null]
         );
         const createdP = await query(
-          'SELECT id FROM projects WHERE LOWER(name) = LOWER(?) ORDER BY id DESC LIMIT 1',
-          [pName]
+          session.userId
+            ? 'SELECT id FROM projects WHERE LOWER(name) = LOWER(?) AND created_by = ? ORDER BY id DESC LIMIT 1'
+            : 'SELECT id FROM projects WHERE LOWER(name) = LOWER(?) ORDER BY id DESC LIMIT 1',
+          session.userId ? [pName, session.userId] : [pName]
         );
         projectId = createdP[0]?.id || 0;
       }
@@ -107,10 +127,10 @@ export async function POST(request) {
        FROM tasks t
        JOIN projects p ON p.id = t.project_id
        LEFT JOIN clients c ON c.id = p.client_id
-       WHERE t.project_id = ? AND t.title = ?
+       WHERE t.project_id = ? AND t.title = ? ${session.userId ? 'AND t.created_by = ?' : ''}
        ORDER BY t.id DESC
        LIMIT 1`,
-      [projectId, title]
+      session.userId ? [projectId, title, session.userId] : [projectId, title]
     );
 
     return NextResponse.json({ ok: true, task: rows[0] || null });
@@ -132,7 +152,12 @@ export async function PATCH(request) {
     const id = Number(body?.id);
     if (!id) return NextResponse.json({ error: 'Task ID is required.' }, { status: 400 });
 
-    const existing = await query('SELECT * FROM tasks WHERE id = ? LIMIT 1', [id]);
+    const existing = await query(
+      session.userId
+        ? 'SELECT * FROM tasks WHERE id = ? AND created_by = ? LIMIT 1'
+        : 'SELECT * FROM tasks WHERE id = ? LIMIT 1',
+      session.userId ? [id, session.userId] : [id]
+    );
     if (!existing[0]) return NextResponse.json({ error: 'Task not found.' }, { status: 404 });
     const cur = existing[0];
 
@@ -149,8 +174,10 @@ export async function PATCH(request) {
       `UPDATE tasks
        SET project_id = ?, title = ?, description = ?, assigned_to = ?, priority = ?,
            due_date = ?, status = ?, notes = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [projectId, title, description, assignedTo, priority, dueDate, status, notes, id]
+       WHERE id = ? ${session.userId ? 'AND created_by = ?' : ''}`,
+      session.userId
+        ? [projectId, title, description, assignedTo, priority, dueDate, status, notes, id, session.userId]
+        : [projectId, title, description, assignedTo, priority, dueDate, status, notes, id]
     );
 
     const rows = await query(
@@ -160,9 +187,9 @@ export async function PATCH(request) {
        FROM tasks t
        JOIN projects p ON p.id = t.project_id
        LEFT JOIN clients c ON c.id = p.client_id
-       WHERE t.id = ?
+       WHERE t.id = ? ${session.userId ? 'AND t.created_by = ?' : ''}
        LIMIT 1`,
-      [id]
+      session.userId ? [id, session.userId] : [id]
     );
 
     return NextResponse.json({ ok: true, task: rows[0] || null });
@@ -183,6 +210,11 @@ export async function DELETE(request) {
   const id = Number(searchParams.get('id'));
   if (!id) return NextResponse.json({ error: 'Task ID is required.' }, { status: 400 });
 
-  await query('DELETE FROM tasks WHERE id = ?', [id]);
+  await query(
+    session.userId
+      ? 'DELETE FROM tasks WHERE id = ? AND created_by = ?'
+      : 'DELETE FROM tasks WHERE id = ?',
+    session.userId ? [id, session.userId] : [id]
+  );
   return NextResponse.json({ ok: true, id });
 }

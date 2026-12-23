@@ -2888,6 +2888,31 @@ body {
   color: #f8fafc;
 }
 
+.kpi-card,
+button.kpi-card,
+.kpi-card-link {
+  color: var(--text);
+}
+
+:root[data-theme='dark'] .kpi-card,
+:root[data-theme='dark'] button.kpi-card,
+:root[data-theme='dark'] .kpi-card-link {
+  color: #f8fafc;
+}
+
+:root[data-theme='dark'] .kpi-value {
+  color: #f8fafc !important;
+}
+
+:root[data-theme='dark'] .kpi-label {
+  color: #cbd5e1 !important;
+}
+
+:root[data-theme='dark'] .kpi-meta,
+:root[data-theme='dark'] .kpi-sub {
+  color: #94a3b8 !important;
+}
+
 .card,
 .kpi-card,
 .auth-card {

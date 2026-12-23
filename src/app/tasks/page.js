@@ -7,10 +7,12 @@ import { getServerSession } from '@/lib/session';
 export const dynamic = 'force-dynamic';
 
 export default async function TasksPage() {
-  const [tasks, projects, session] = await Promise.all([
-    listAllTasks(),
-    listAllProjects(),
-    getServerSession(),
+  const session = await getServerSession();
+  const userId = session?.userId || null;
+
+  const [tasks, projects] = await Promise.all([
+    listAllTasks(userId),
+    listAllProjects(userId),
   ]);
 
   return (
