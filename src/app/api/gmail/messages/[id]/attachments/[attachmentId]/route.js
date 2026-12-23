@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { decodeBase64UrlToBuffer, gmailFetch } from '@/lib/gmail-api';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { getImapAttachment, isImapMessageId } from '@/lib/gmail-imap';
 import { getSessionFromRequest, GMAIL_FALLBACK_COOKIE_NAME } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -20,7 +21,31 @@ export async function GET(request, { params }) {
   const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
 
   try {
-    const { accessToken } = await getValidGmailAccessToken(session, fallbackCookie);
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+
+    if (creds.mode === 'imap' || isImapMessageId(id)) {
+      if (creds.mode !== 'imap') {
+        return NextResponse.json({ error: 'Reconnect Gmail with App Password to download this attachment.' }, { status: 400 });
+      }
+      const att = await getImapAttachment({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+        messageId: id,
+        attachmentId,
+      });
+      const safeName = (att.filename || filename).replace(/["\r\n]/g, '_');
+      return new NextResponse(att.buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': att.mimeType || mimeType,
+          'Content-Disposition': `${isInline ? 'inline' : 'attachment'}; filename="${safeName}"`,
+          'Content-Length': String(att.buffer.length),
+          'Cache-Control': 'private, max-age=3600',
+        },
+      });
+    }
+
+    const { accessToken } = creds;
     const data = await gmailFetch(
       accessToken,
       `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}`

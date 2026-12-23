@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { isImapMessageId, performImapAction } from '@/lib/gmail-imap';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -26,10 +27,30 @@ export async function POST(request) {
       return NextResponse.json({ error: 'Valid action and messageId are required.' }, { status: 400 });
     }
 
-    const { accessToken, updatedFallbackCookie } = await getValidGmailAccessToken(
-      session,
-      fallbackCookie
-    );
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+    const { updatedFallbackCookie } = creds;
+
+    if (creds.mode === 'imap' || isImapMessageId(messageId)) {
+      if (creds.mode !== 'imap') {
+        return NextResponse.json({ error: 'Reconnect Gmail with App Password to perform this action.' }, { status: 400 });
+      }
+      await performImapAction({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+        messageId,
+        action,
+      });
+      if (action === 'trash') {
+        try {
+          await deleteWorkItem(session.gmailAddress || session.email, messageId);
+        } catch {
+          // Non-fatal cleanup
+        }
+      }
+      return NextResponse.json({ ok: true, action, messageId });
+    }
+
+    const { accessToken } = creds;
 
     let gmailRes;
     if (action === 'trash') {

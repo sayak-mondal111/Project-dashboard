@@ -5,7 +5,8 @@ import {
   gmailFetch,
   parseGmailPayload,
 } from '@/lib/gmail-api';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { getImapMessageDetail, isImapMessageId } from '@/lib/gmail-imap';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -28,10 +29,22 @@ export async function GET(request, { params }) {
   const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
 
   try {
-    const { accessToken, updatedFallbackCookie } = await getValidGmailAccessToken(
-      session,
-      fallbackCookie
-    );
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+    const { updatedFallbackCookie } = creds;
+
+    if (creds.mode === 'imap' || isImapMessageId(id)) {
+      if (creds.mode !== 'imap') {
+        return NextResponse.json({ error: 'Reconnect Gmail with App Password to read this message.' }, { status: 400 });
+      }
+      const detail = await getImapMessageDetail({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+        messageId: id,
+      });
+      return NextResponse.json(detail);
+    }
+
+    const { accessToken } = creds;
 
     const msg = await gmailFetch(
       accessToken,

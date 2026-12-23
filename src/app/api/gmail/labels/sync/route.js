@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { listAllProjects } from '@/app/api/projects/route';
 import { getDbConfig, query } from '@/lib/db';
 import { gmailFetch } from '@/lib/gmail-api';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { listImapLabels } from '@/lib/gmail-imap';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -24,23 +25,30 @@ export async function POST(request) {
   const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
 
   try {
-    const { accessToken, updatedFallbackCookie } = await getValidGmailAccessToken(
-      session,
-      fallbackCookie
-    );
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+    const { updatedFallbackCookie } = creds;
 
-    const labelsRes = await gmailFetch(accessToken, '/labels');
-    const allLabels = Array.isArray(labelsRes.labels) ? labelsRes.labels : [];
-    const userLabels = allLabels
-      .filter((l) => l.type === 'user' && l.name)
-      .map((l) => ({
-        id: l.id,
-        name: String(l.name).trim().slice(0, 120),
-      }))
-      .filter((l) => l.name.length > 0);
+    let userLabels = [];
+    if (creds.mode === 'imap') {
+      userLabels = await listImapLabels({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+      });
+    } else {
+      const labelsRes = await gmailFetch(creds.accessToken, '/labels');
+      const allLabels = Array.isArray(labelsRes.labels) ? labelsRes.labels : [];
+      userLabels = allLabels
+        .filter((l) => l.type === 'user' && l.name)
+        .map((l) => ({
+          id: l.id,
+          name: String(l.name).trim().slice(0, 120),
+        }))
+        .filter((l) => l.name.length > 0);
+    }
 
     const existingRows = await query(
-      'SELECT LOWER(name) AS lname FROM projects WHERE is_archived = 0'
+      'SELECT LOWER(name) AS lname FROM projects WHERE is_archived = 0 AND created_by = ?',
+      [session.userId || null]
     );
     const existingSet = new Set(existingRows.map((r) => r.lname));
 
@@ -57,7 +65,7 @@ export async function POST(request) {
       addedCount += 1;
     }
 
-    const projects = await listAllProjects();
+    const projects = await listAllProjects(session.userId || null);
     const response = NextResponse.json({
       ok: true,
       totalGmailLabels: userLabels.length,

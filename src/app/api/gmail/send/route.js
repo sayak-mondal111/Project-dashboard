@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDbConfig, query } from '@/lib/db';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { sendSmtpEmail } from '@/lib/gmail-imap';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -92,38 +93,52 @@ export async function POST(request) {
     }
 
     const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
-    const { accessToken, updatedFallbackCookie } = await getValidGmailAccessToken(
-      session,
-      fallbackCookie
-    );
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+    const { updatedFallbackCookie } = creds;
 
-    const raw = buildRawMimeMessage({
-      to,
-      subject: subject || '(No Subject)',
-      bodyText,
-      inReplyTo,
-      references,
-      attachments,
-    });
+    let sendJson = null;
+    if (creds.mode === 'imap') {
+      sendJson = await sendSmtpEmail({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+        senderName: session.name || '',
+        to,
+        subject: subject || '(No Subject)',
+        bodyText,
+        inReplyTo,
+        references,
+        attachments,
+      });
+    } else {
+      const { accessToken } = creds;
+      const raw = buildRawMimeMessage({
+        to,
+        subject: subject || '(No Subject)',
+        bodyText,
+        inReplyTo,
+        references,
+        attachments,
+      });
 
-    const gmailPayload = { raw };
-    if (threadId) {
-      gmailPayload.threadId = threadId;
-    }
+      const gmailPayload = { raw };
+      if (threadId) {
+        gmailPayload.threadId = threadId;
+      }
 
-    const sendRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(gmailPayload),
-      cache: 'no-store',
-    });
+      const sendRes = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(gmailPayload),
+        cache: 'no-store',
+      });
 
-    const sendJson = await sendRes.json();
-    if (!sendRes.ok) {
-      throw new Error(sendJson.error?.message || 'Failed to send email via Gmail');
+      sendJson = await sendRes.json();
+      if (!sendRes.ok) {
+        throw new Error(sendJson.error?.message || 'Failed to send email via Gmail');
+      }
     }
 
     let completedWorkItem = null;

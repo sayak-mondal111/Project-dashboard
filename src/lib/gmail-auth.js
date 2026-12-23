@@ -1,7 +1,9 @@
 import { decryptPayload, decryptSecret, encryptPayload, encryptSecret } from './crypto';
 import { getDbConfig, query } from './db';
 
-export const GOOGLE_OAUTH_SCOPES = [
+export const GOOGLE_LOGIN_SCOPES = ['openid', 'email', 'profile'];
+
+export const GOOGLE_GMAIL_SCOPES = [
   'openid',
   'email',
   'profile',
@@ -9,6 +11,9 @@ export const GOOGLE_OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
 ];
+
+export const GOOGLE_OAUTH_SCOPES = GOOGLE_GMAIL_SCOPES;
+export const IMAP_SCOPE_MARKER = 'imap_smtp';
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
@@ -39,27 +44,34 @@ export function getGoogleOAuthConfig(requestOrigin = '') {
 }
 
 /**
- * Builds the Google OAuth 2.0 authorization URL with PKCE and offline access.
+ * Builds the Google OAuth 2.0 authorization URL with PKCE.
+ * - mode='login': basic non-sensitive scopes only (openid, email, profile) -> no "unverified app" Gmail warning!
+ * - mode='connect': full Gmail scopes with offline access for OAuth inbox access.
  */
 export function buildGoogleAuthUrl({
   clientId,
   redirectUri,
   state,
   codeChallenge,
+  mode = 'login',
   loginHint = '',
 }) {
+  const isConnect = mode === 'connect';
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: GOOGLE_OAUTH_SCOPES.join(' '),
-    access_type: 'offline',
-    include_granted_scopes: 'true',
-    prompt: 'consent select_account',
+    scope: (isConnect ? GOOGLE_GMAIL_SCOPES : GOOGLE_LOGIN_SCOPES).join(' '),
+    prompt: isConnect ? 'consent select_account' : 'select_account',
     state,
     code_challenge: codeChallenge,
     code_challenge_method: 'S256',
   });
+
+  if (isConnect) {
+    params.set('access_type', 'offline');
+    params.set('include_granted_scopes', 'true');
+  }
 
   if (loginHint) {
     params.set('login_hint', loginHint);
@@ -128,9 +140,14 @@ function toSqlTimestamp(date) {
   return iso;
 }
 
+function hasGmailScope(scopeString = '') {
+  return /gmail\.(readonly|modify|send)/i.test(String(scopeString || ''));
+}
+
 /**
- * Upserts the user and encrypted Gmail tokens into the configured SQL database,
- * or returns an encrypted fallback token payload when no database is configured.
+ * Upserts the user and (only when Gmail scopes were explicitly granted in mode='connect')
+ * stores encrypted Gmail OAuth tokens in connected_accounts.
+ * When mode='login', any existing IMAP/SMTP or OAuth connection is preserved intact.
  */
 export async function persistGoogleLogin({ profile, tokens, existingUserId = null, mode = 'login' }) {
   const email = String(profile.email).trim().toLowerCase();
@@ -138,17 +155,22 @@ export async function persistGoogleLogin({ profile, tokens, existingUserId = nul
   const expiresAt = tokens.expires_in
     ? new Date(Date.now() + Number(tokens.expires_in) * 1000)
     : null;
-  const scopes = tokens.scope || GOOGLE_OAUTH_SCOPES.join(' ');
+  const grantedScopes = tokens.scope || (mode === 'connect' ? GOOGLE_GMAIL_SCOPES.join(' ') : GOOGLE_LOGIN_SCOPES.join(' '));
+  const shouldStoreGmailTokens = mode === 'connect' && hasGmailScope(grantedScopes);
 
   const dbConfig = getDbConfig();
   if (!dbConfig.configured) {
-    const fallbackTokenPayload = await encryptPayload({
-      gmailAddress: email,
-      accessToken: tokens.access_token,
-      refreshToken: tokens.refresh_token || null,
-      expiresAt: expiresAt ? expiresAt.toISOString() : null,
-      scopes,
-    });
+    let fallbackTokenPayload = null;
+    if (shouldStoreGmailTokens) {
+      fallbackTokenPayload = await encryptPayload({
+        connectionType: 'oauth',
+        gmailAddress: email,
+        accessToken: tokens.access_token,
+        refreshToken: tokens.refresh_token || null,
+        expiresAt: expiresAt ? expiresAt.toISOString() : null,
+        scopes: grantedScopes,
+      });
+    }
 
     return {
       persistedToDb: false,
@@ -159,8 +181,8 @@ export async function persistGoogleLogin({ profile, tokens, existingUserId = nul
         name: displayName,
         role: 'admin',
         picture: profile.picture || null,
-        gmailConnected: true,
-        gmailAddress: email,
+        gmailConnected: shouldStoreGmailTokens,
+        gmailAddress: shouldStoreGmailTokens ? email : null,
       },
     };
   }
@@ -203,36 +225,56 @@ export async function persistGoogleLogin({ profile, tokens, existingUserId = nul
     userRow = createdRows[0];
   }
 
-  const encryptedAccess = await encryptSecret(tokens.access_token);
-  const encryptedRefresh = tokens.refresh_token ? await encryptSecret(tokens.refresh_token) : null;
-  const expiresAtSql = toSqlTimestamp(expiresAt);
+  let gmailConnected = false;
+  let connectedEmail = null;
 
-  const existingAcctRows = await query(
-    'SELECT id, encrypted_refresh_token FROM connected_accounts WHERE user_id = ? AND gmail_address = ? LIMIT 1',
-    [userRow.id, email]
-  );
+  if (shouldStoreGmailTokens) {
+    const encryptedAccess = await encryptSecret(tokens.access_token);
+    const encryptedRefresh = tokens.refresh_token ? await encryptSecret(tokens.refresh_token) : null;
+    const expiresAtSql = toSqlTimestamp(expiresAt);
 
-  if (existingAcctRows[0]) {
-    const refreshToStore = encryptedRefresh || existingAcctRows[0].encrypted_refresh_token;
-    await query(
-      `UPDATE connected_accounts
-       SET encrypted_access_token = ?,
-           encrypted_refresh_token = ?,
-           token_expires_at = ?,
-           scopes = ?,
-           status = 'connected',
-           last_error = NULL,
-           updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [encryptedAccess, refreshToStore, expiresAtSql, scopes, existingAcctRows[0].id]
+    const existingAcctRows = await query(
+      'SELECT id, encrypted_refresh_token FROM connected_accounts WHERE user_id = ? AND gmail_address = ? LIMIT 1',
+      [userRow.id, email]
     );
+
+    if (existingAcctRows[0]) {
+      const refreshToStore = encryptedRefresh || existingAcctRows[0].encrypted_refresh_token;
+      await query(
+        `UPDATE connected_accounts
+         SET encrypted_access_token = ?,
+             encrypted_refresh_token = ?,
+             token_expires_at = ?,
+             scopes = ?,
+             status = 'connected',
+             last_error = NULL,
+             updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`,
+        [encryptedAccess, refreshToStore, expiresAtSql, grantedScopes, existingAcctRows[0].id]
+      );
+    } else {
+      await query(
+        `INSERT INTO connected_accounts
+          (user_id, gmail_address, encrypted_access_token, encrypted_refresh_token, token_expires_at, scopes, status)
+         VALUES (?, ?, ?, ?, ?, ?, 'connected')`,
+        [userRow.id, email, encryptedAccess, encryptedRefresh, expiresAtSql, grantedScopes]
+      );
+    }
+
+    gmailConnected = true;
+    connectedEmail = email;
   } else {
-    await query(
-      `INSERT INTO connected_accounts
-        (user_id, gmail_address, encrypted_access_token, encrypted_refresh_token, token_expires_at, scopes, status)
-       VALUES (?, ?, ?, ?, ?, ?, 'connected')`,
-      [userRow.id, email, encryptedAccess, encryptedRefresh, expiresAtSql, scopes]
+    // Preserve any existing Gmail connection (App Password IMAP/SMTP or OAuth)
+    const activeAccts = await query(
+      `SELECT gmail_address, status FROM connected_accounts
+       WHERE user_id = ? AND status = 'connected'
+       ORDER BY updated_at DESC LIMIT 1`,
+      [userRow.id]
     );
+    if (activeAccts[0]) {
+      gmailConnected = true;
+      connectedEmail = activeAccts[0].gmail_address;
+    }
   }
 
   try {
@@ -240,10 +282,12 @@ export async function persistGoogleLogin({ profile, tokens, existingUserId = nul
       'INSERT INTO activity_logs (user_id, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)',
       [
         userRow.id,
-        mode === 'connect' ? 'gmail_connected' : 'google_login',
+        shouldStoreGmailTokens ? 'gmail_connected' : 'google_login',
         'connected_account',
         userRow.id,
-        `Authenticated Gmail account ${email}`,
+        shouldStoreGmailTokens
+          ? `Connected Gmail account via OAuth: ${email}`
+          : `Signed in with Google profile: ${email}`,
       ]
     );
   } catch {
@@ -259,19 +303,79 @@ export async function persistGoogleLogin({ profile, tokens, existingUserId = nul
       name: displayName,
       role: userRow.role || 'admin',
       picture: profile.picture || null,
-      gmailConnected: true,
-      gmailAddress: email,
+      gmailConnected,
+      gmailAddress: connectedEmail,
     },
   };
 }
 
 /**
- * Fetches current Gmail connection metadata for a signed-in user (never exposes raw tokens).
+ * Encrypts and stores a Gmail App Password (IMAP/SMTP) connection in connected_accounts
+ * (or returns an encrypted cookie fallback when no DB is configured).
+ */
+export async function persistGmailAppPassword({ session, gmailAddress, appPassword }) {
+  const email = String(gmailAddress || '').trim().toLowerCase();
+  const cleanPass = String(appPassword || '').replace(/\s+/g, '').trim();
+
+  const dbConfig = getDbConfig();
+  if (!dbConfig.configured || !session?.userId) {
+    const fallbackTokenPayload = await encryptPayload({
+      connectionType: 'imap_smtp',
+      gmailAddress: email,
+      appPassword: cleanPass,
+      scopes: IMAP_SCOPE_MARKER,
+    });
+    return { persistedToDb: false, fallbackTokenCookie: fallbackTokenPayload, gmailAddress: email };
+  }
+
+  const encryptedPass = await encryptSecret(cleanPass);
+  const existingRows = await query(
+    'SELECT id FROM connected_accounts WHERE user_id = ? AND gmail_address = ? LIMIT 1',
+    [session.userId, email]
+  );
+
+  if (existingRows[0]) {
+    await query(
+      `UPDATE connected_accounts
+       SET encrypted_access_token = ?,
+           encrypted_refresh_token = NULL,
+           token_expires_at = NULL,
+           scopes = ?,
+           status = 'connected',
+           last_error = NULL,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [encryptedPass, IMAP_SCOPE_MARKER, existingRows[0].id]
+    );
+  } else {
+    await query(
+      `INSERT INTO connected_accounts
+        (user_id, gmail_address, encrypted_access_token, encrypted_refresh_token, token_expires_at, scopes, status)
+       VALUES (?, ?, ?, NULL, NULL, ?, 'connected')`,
+      [session.userId, email, encryptedPass, IMAP_SCOPE_MARKER]
+    );
+  }
+
+  try {
+    await query(
+      'INSERT INTO activity_logs (user_id, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)',
+      [session.userId, 'gmail_connected_imap', 'connected_account', session.userId, `Connected Gmail via App Password: ${email}`]
+    );
+  } catch {
+    // Non-fatal
+  }
+
+  return { persistedToDb: true, fallbackTokenCookie: null, gmailAddress: email };
+}
+
+/**
+ * Fetches current Gmail connection metadata for a signed-in user (never exposes raw tokens/passwords).
  */
 export async function getGmailConnectionSummary(session, fallbackTokenCookie = null) {
   if (!session) {
     return {
       connected: false,
+      connectionType: null,
       gmailAddress: null,
       status: 'disconnected',
       scopes: [],
@@ -294,8 +398,10 @@ export async function getGmailConnectionSummary(session, fallbackTokenCookie = n
       );
       const acct = rows[0];
       if (acct) {
+        const isImap = String(acct.scopes || '').trim() === IMAP_SCOPE_MARKER;
         return {
           connected: acct.status === 'connected',
+          connectionType: acct.status === 'connected' ? (isImap ? 'imap_smtp' : 'oauth') : null,
           gmailAddress: acct.gmail_address,
           status: acct.status,
           scopes: acct.scopes ? acct.scopes.split(/\s+/).filter(Boolean) : [],
@@ -308,6 +414,7 @@ export async function getGmailConnectionSummary(session, fallbackTokenCookie = n
     } catch (err) {
       return {
         connected: false,
+        connectionType: null,
         gmailAddress: session.gmailAddress || session.email,
         status: 'disconnected',
         scopes: [],
@@ -321,9 +428,23 @@ export async function getGmailConnectionSummary(session, fallbackTokenCookie = n
 
   if (fallbackTokenCookie) {
     const parsed = await decryptPayload(fallbackTokenCookie);
+    if (parsed?.gmailAddress && parsed?.appPassword) {
+      return {
+        connected: true,
+        connectionType: 'imap_smtp',
+        gmailAddress: parsed.gmailAddress,
+        status: 'connected',
+        scopes: [IMAP_SCOPE_MARKER],
+        tokenExpiresAt: null,
+        lastSyncedAt: null,
+        lastError: null,
+        storageMode: 'cookie',
+      };
+    }
     if (parsed?.gmailAddress && parsed?.accessToken) {
       return {
         connected: true,
+        connectionType: 'oauth',
         gmailAddress: parsed.gmailAddress,
         status: 'connected',
         scopes: parsed.scopes ? String(parsed.scopes).split(/\s+/).filter(Boolean) : [],
@@ -337,6 +458,7 @@ export async function getGmailConnectionSummary(session, fallbackTokenCookie = n
 
   return {
     connected: false,
+    connectionType: null,
     gmailAddress: session.gmailAddress || null,
     status: 'disconnected',
     scopes: [],
@@ -376,9 +498,9 @@ async function refreshGoogleAccessToken(refreshToken) {
 }
 
 /**
- * Returns a valid Gmail access token for the active session, refreshing if needed.
+ * Returns active Gmail connection credentials for either IMAP/SMTP App Password or Google OAuth.
  */
-export async function getValidGmailAccessToken(session, fallbackTokenCookie = null) {
+export async function getGmailConnectionCredentials(session, fallbackTokenCookie = null) {
   if (!session) {
     throw new Error('Authentication required.');
   }
@@ -386,7 +508,7 @@ export async function getValidGmailAccessToken(session, fallbackTokenCookie = nu
   const dbConfig = getDbConfig();
   if (dbConfig.configured && session.userId) {
     const rows = await query(
-      `SELECT id, gmail_address, encrypted_access_token, encrypted_refresh_token, token_expires_at, status
+      `SELECT id, gmail_address, encrypted_access_token, encrypted_refresh_token, token_expires_at, scopes, status
        FROM connected_accounts
        WHERE user_id = ? AND status = 'connected'
        ORDER BY updated_at DESC
@@ -398,13 +520,33 @@ export async function getValidGmailAccessToken(session, fallbackTokenCookie = nu
       throw new Error('No connected Gmail account found.');
     }
 
+    if (String(acct.scopes || '').trim() === IMAP_SCOPE_MARKER) {
+      const appPassword = await decryptSecret(acct.encrypted_access_token);
+      if (!appPassword) {
+        throw new Error('Stored Gmail App Password could not be decrypted. Please reconnect Gmail.');
+      }
+      return {
+        mode: 'imap',
+        gmailAddress: acct.gmail_address,
+        appPassword,
+        accessToken: null,
+        updatedFallbackCookie: null,
+      };
+    }
+
     const accessToken = await decryptSecret(acct.encrypted_access_token);
     const refreshToken = await decryptSecret(acct.encrypted_refresh_token);
     const expiresAtMs = acct.token_expires_at ? new Date(acct.token_expires_at).getTime() : 0;
     const needsRefresh = !accessToken || (expiresAtMs && expiresAtMs - Date.now() < 60_000);
 
     if (!needsRefresh && accessToken) {
-      return { accessToken, gmailAddress: acct.gmail_address, updatedFallbackCookie: null };
+      return {
+        mode: 'oauth',
+        accessToken,
+        appPassword: null,
+        gmailAddress: acct.gmail_address,
+        updatedFallbackCookie: null,
+      };
     }
 
     if (!refreshToken) {
@@ -425,7 +567,13 @@ export async function getValidGmailAccessToken(session, fallbackTokenCookie = nu
         [newEncryptedAccess, newExpiresAt, acct.id]
       );
 
-      return { accessToken: refreshed.access_token, gmailAddress: acct.gmail_address, updatedFallbackCookie: null };
+      return {
+        mode: 'oauth',
+        accessToken: refreshed.access_token,
+        appPassword: null,
+        gmailAddress: acct.gmail_address,
+        updatedFallbackCookie: null,
+      };
     } catch (err) {
       const nextStatus = err.oauthError === 'invalid_grant' ? 'revoked' : 'expired';
       await query(
@@ -438,6 +586,15 @@ export async function getValidGmailAccessToken(session, fallbackTokenCookie = nu
 
   if (fallbackTokenCookie) {
     const parsed = await decryptPayload(fallbackTokenCookie);
+    if (parsed?.gmailAddress && parsed?.appPassword) {
+      return {
+        mode: 'imap',
+        gmailAddress: parsed.gmailAddress,
+        appPassword: parsed.appPassword,
+        accessToken: null,
+        updatedFallbackCookie: null,
+      };
+    }
     if (!parsed?.accessToken) {
       throw new Error('No connected Gmail account found.');
     }
@@ -445,7 +602,13 @@ export async function getValidGmailAccessToken(session, fallbackTokenCookie = nu
     const needsRefresh = expiresAtMs && expiresAtMs - Date.now() < 60_000;
 
     if (!needsRefresh) {
-      return { accessToken: parsed.accessToken, gmailAddress: parsed.gmailAddress, updatedFallbackCookie: null };
+      return {
+        mode: 'oauth',
+        accessToken: parsed.accessToken,
+        appPassword: null,
+        gmailAddress: parsed.gmailAddress,
+        updatedFallbackCookie: null,
+      };
     }
 
     if (!parsed.refreshToken) {
@@ -464,7 +627,9 @@ export async function getValidGmailAccessToken(session, fallbackTokenCookie = nu
     });
 
     return {
+      mode: 'oauth',
       accessToken: refreshed.access_token,
+      appPassword: null,
       gmailAddress: parsed.gmailAddress,
       updatedFallbackCookie,
     };
@@ -474,7 +639,22 @@ export async function getValidGmailAccessToken(session, fallbackTokenCookie = nu
 }
 
 /**
- * Disconnects the user's Gmail account, revoking the token with Google if available.
+ * Backwards-compatible helper returning an OAuth access token (throws if IMAP mode is active).
+ */
+export async function getValidGmailAccessToken(session, fallbackTokenCookie = null) {
+  const creds = await getGmailConnectionCredentials(session, fallbackTokenCookie);
+  if (creds.mode === 'imap') {
+    throw new Error('This endpoint requires Google OAuth.');
+  }
+  return {
+    accessToken: creds.accessToken,
+    gmailAddress: creds.gmailAddress,
+    updatedFallbackCookie: creds.updatedFallbackCookie,
+  };
+}
+
+/**
+ * Disconnects the user's Gmail account, revoking OAuth tokens with Google if applicable.
  */
 export async function disconnectGmailAccount(session, fallbackTokenCookie = null) {
   let tokenToRevoke = null;
@@ -482,12 +662,13 @@ export async function disconnectGmailAccount(session, fallbackTokenCookie = null
   const dbConfig = getDbConfig();
   if (dbConfig.configured && session?.userId) {
     const rows = await query(
-      `SELECT id, encrypted_access_token, encrypted_refresh_token
+      `SELECT id, scopes, encrypted_access_token, encrypted_refresh_token
        FROM connected_accounts
        WHERE user_id = ?`,
       [session.userId]
     );
     for (const row of rows) {
+      if (String(row.scopes || '').trim() === IMAP_SCOPE_MARKER) continue;
       const refresh = await decryptSecret(row.encrypted_refresh_token);
       const access = await decryptSecret(row.encrypted_access_token);
       tokenToRevoke = tokenToRevoke || refresh || access;
@@ -506,7 +687,9 @@ export async function disconnectGmailAccount(session, fallbackTokenCookie = null
     );
   } else if (fallbackTokenCookie) {
     const parsed = await decryptPayload(fallbackTokenCookie);
-    tokenToRevoke = parsed?.refreshToken || parsed?.accessToken || null;
+    if (parsed?.connectionType !== 'imap_smtp' && !parsed?.appPassword) {
+      tokenToRevoke = parsed?.refreshToken || parsed?.accessToken || null;
+    }
   }
 
   if (tokenToRevoke) {

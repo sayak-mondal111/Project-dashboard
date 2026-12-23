@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 import { getDbConfig, query } from '@/lib/db';
 import { classifyEmailsWithGemini, getGeminiConfig } from '@/lib/gemini';
 import { gmailFetch, mapWithConcurrency } from '@/lib/gmail-api';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { findImapRepliedThreadIds } from '@/lib/gmail-imap';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -42,12 +43,13 @@ export async function POST(request) {
     const existingItems = await listWorkItems(userEmail);
     const existingById = new Map(existingItems.map((it) => [it.gmail_message_id, it]));
 
+    let creds = null;
     let accessToken = null;
     let updatedFallbackCookie = null;
     try {
-      const tokenResult = await getValidGmailAccessToken(session, fallbackCookie);
-      accessToken = tokenResult.accessToken;
-      updatedFallbackCookie = tokenResult.updatedFallbackCookie;
+      creds = await getGmailConnectionCredentials(session, fallbackCookie);
+      accessToken = creds.accessToken;
+      updatedFallbackCookie = creds.updatedFallbackCookie;
     } catch {
       return NextResponse.json({
         items: existingItems,
@@ -64,7 +66,28 @@ export async function POST(request) {
       (it) => (it.work_status === 'pending' || it.work_status === 'in_progress') && it.gmail_thread_id
     );
 
-    if (pendingItems.length > 0) {
+    if (pendingItems.length > 0 && creds.mode === 'imap') {
+      try {
+        const repliedThreads = await findImapRepliedThreadIds({
+          gmailAddress: creds.gmailAddress,
+          appPassword: creds.appPassword,
+          threadIds: pendingItems.map((it) => it.gmail_thread_id),
+        });
+        for (const item of pendingItems) {
+          if (repliedThreads.has(item.gmail_thread_id)) {
+            await upsertWorkItem({
+              userEmail,
+              gmailMessageId: item.gmail_message_id,
+              gmailThreadId: item.gmail_thread_id,
+              workStatus: 'completed',
+            });
+            autoCompletedCount += 1;
+          }
+        }
+      } catch {
+        // Non-fatal IMAP sent check failure
+      }
+    } else if (pendingItems.length > 0 && accessToken) {
       try {
         const sentList = await gmailFetch(accessToken, '/messages?labelIds=SENT&maxResults=40');
         const sentThreadIds = new Set(

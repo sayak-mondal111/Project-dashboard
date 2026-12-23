@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
-import { getGmailMessageDetail, listGmailMessages } from '@/lib/gmail-api';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { extractHeader, gmailFetch, parseGmailPayload } from '@/lib/gmail-api';
+import { searchImapSeoReports } from '@/lib/gmail-imap';
 import { getSessionFromRequest, GMAIL_FALLBACK_COOKIE_NAME } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -15,31 +16,44 @@ export async function GET(request) {
     const { searchParams } = new URL(request.url);
     const projectQuery = String(searchParams.get('project') || '').trim();
     const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
-    const { accessToken } = await getValidGmailAccessToken(session, fallbackCookie);
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
 
-    if (!accessToken) {
-      return NextResponse.json({ error: 'Gmail is not connected.' }, { status: 401 });
+    if (creds.mode === 'imap') {
+      const reports = await searchImapSeoReports({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+        projectQuery,
+      });
+      return NextResponse.json({ reports });
     }
 
     const q = projectQuery
       ? `"${projectQuery}" ("Monthly SEO" OR "GMB Report")`
       : '("Monthly SEO" OR "GMB Report")';
 
-    const listRes = await listGmailMessages(accessToken, { maxResults: 20, q });
-    const messages = listRes.messages || [];
+    const listJson = await gmailFetch(
+      creds.accessToken,
+      `/messages?maxResults=20&q=${encodeURIComponent(q)}`
+    );
+    const messages = Array.isArray(listJson.messages) ? listJson.messages : [];
 
     const detailed = await Promise.all(
       messages.slice(0, 12).map(async (m) => {
         try {
-          const detail = await getGmailMessageDetail(accessToken, m.id);
+          const msg = await gmailFetch(
+            creds.accessToken,
+            `/messages/${encodeURIComponent(m.id)}?format=full`
+          );
+          const headers = msg.payload?.headers || [];
+          const parsed = parseGmailPayload(msg.payload, msg.id);
           return {
-            id: detail.id,
-            subject: detail.subject,
-            from: detail.from,
-            date: detail.date,
-            bodyHtml: detail.bodyHtml,
-            bodyText: detail.bodyText,
-            attachments: detail.attachments || [],
+            id: msg.id,
+            subject: extractHeader(headers, 'Subject') || '(No Subject)',
+            from: extractHeader(headers, 'From'),
+            date: extractHeader(headers, 'Date'),
+            bodyHtml: parsed.bodyHtml,
+            bodyText: parsed.bodyText,
+            attachments: parsed.attachments || [],
           };
         } catch {
           return null;

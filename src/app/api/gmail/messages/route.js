@@ -6,7 +6,8 @@ import {
   gmailFetch,
   mapWithConcurrency,
 } from '@/lib/gmail-api';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { listImapMessages } from '@/lib/gmail-imap';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -71,42 +72,63 @@ export async function GET(request) {
   const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
 
   try {
-    const { accessToken, gmailAddress, updatedFallbackCookie } = await getValidGmailAccessToken(
-      session,
-      fallbackCookie
-    );
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+    const { gmailAddress, updatedFallbackCookie } = creds;
 
-    const qs = buildListParams({ folder, q, maxResults, pageToken });
-    const listJson = await gmailFetch(accessToken, `/messages?${qs}`);
-    const messageRefs = Array.isArray(listJson.messages) ? listJson.messages : [];
+    let resultMessages = [];
+    let nextPageToken = null;
+    let resultSizeEstimate = 0;
 
-    const messages = await mapWithConcurrency(messageRefs, 12, async (ref) => {
-      try {
-        const msg = await gmailFetch(
-          accessToken,
-          `/messages/${encodeURIComponent(ref.id)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`
-        );
-        const headers = msg.payload?.headers || [];
-        const labelIds = Array.isArray(msg.labelIds) ? msg.labelIds : [];
-        if (folder !== 'sent' && labelIds.some((lbl) => EXCLUDED_CATEGORY_LABELS.has(lbl))) {
+    if (creds.mode === 'imap') {
+      const imapRes = await listImapMessages({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+        folder,
+        q,
+        maxResults: Math.min(maxResults, 40),
+        pageToken,
+      });
+      resultMessages = imapRes.messages;
+      nextPageToken = imapRes.nextPageToken;
+      resultSizeEstimate = imapRes.resultSizeEstimate;
+    } else {
+      const accessToken = creds.accessToken;
+      const qs = buildListParams({ folder, q, maxResults, pageToken });
+      const listJson = await gmailFetch(accessToken, `/messages?${qs}`);
+      const messageRefs = Array.isArray(listJson.messages) ? listJson.messages : [];
+
+      const messages = await mapWithConcurrency(messageRefs, 12, async (ref) => {
+        try {
+          const msg = await gmailFetch(
+            accessToken,
+            `/messages/${encodeURIComponent(ref.id)}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Date`
+          );
+          const headers = msg.payload?.headers || [];
+          const labelIds = Array.isArray(msg.labelIds) ? msg.labelIds : [];
+          if (folder !== 'sent' && labelIds.some((lbl) => EXCLUDED_CATEGORY_LABELS.has(lbl))) {
+            return null;
+          }
+          return {
+            id: msg.id,
+            threadId: msg.threadId,
+            from: extractHeader(headers, 'From'),
+            to: extractHeader(headers, 'To'),
+            subject: extractHeader(headers, 'Subject') || '(No Subject)',
+            date: extractHeader(headers, 'Date'),
+            internalDate: msg.internalDate ? Number(msg.internalDate) : null,
+            snippet: decodeHtmlEntities(msg.snippet || ''),
+            unread: labelIds.includes('UNREAD'),
+            labelIds,
+          };
+        } catch {
           return null;
         }
-        return {
-          id: msg.id,
-          threadId: msg.threadId,
-          from: extractHeader(headers, 'From'),
-          to: extractHeader(headers, 'To'),
-          subject: extractHeader(headers, 'Subject') || '(No Subject)',
-          date: extractHeader(headers, 'Date'),
-          internalDate: msg.internalDate ? Number(msg.internalDate) : null,
-          snippet: decodeHtmlEntities(msg.snippet || ''),
-          unread: labelIds.includes('UNREAD'),
-          labelIds,
-        };
-      } catch {
-        return null;
-      }
-    });
+      });
+
+      resultMessages = messages.filter(Boolean);
+      nextPageToken = listJson.nextPageToken || null;
+      resultSizeEstimate = Number(listJson.resultSizeEstimate || 0);
+    }
 
     if (getDbConfig().configured && session.userId) {
       try {
@@ -121,9 +143,9 @@ export async function GET(request) {
 
     const response = NextResponse.json({
       gmailAddress,
-      messages: messages.filter(Boolean),
-      nextPageToken: listJson.nextPageToken || null,
-      resultSizeEstimate: Number(listJson.resultSizeEstimate || 0),
+      messages: resultMessages,
+      nextPageToken,
+      resultSizeEstimate,
     });
 
     if (updatedFallbackCookie) {

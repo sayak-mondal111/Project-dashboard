@@ -15,10 +15,12 @@ import {
   Download,
   ExternalLink,
   Eye,
+  EyeOff,
   FolderInput,
   FolderPlus,
   Inbox,
   Info,
+  KeyRound,
   Layers,
   Link2Off,
   Loader2,
@@ -30,6 +32,7 @@ import {
   Reply,
   Search,
   Send,
+  ShieldCheck,
   Sparkles,
   Square,
   Tag,
@@ -281,6 +284,16 @@ export default function GmailClient({
   const [connection, setConnection] = useState(initialConnection);
   const [showConnectionDetails, setShowConnectionDetails] = useState(false);
   const [replyAttachments, setReplyAttachments] = useState([]);
+
+  // Gmail App Password (IMAP/SMTP) connect state
+  const [showAppPasswordModal, setShowAppPasswordModal] = useState(false);
+  const [appPasswordEmail, setAppPasswordEmail] = useState(
+    initialConnection?.gmailAddress || user?.email || ''
+  );
+  const [appPasswordValue, setAppPasswordValue] = useState('');
+  const [showAppPassword, setShowAppPassword] = useState(false);
+  const [connectingAppPassword, setConnectingAppPassword] = useState(false);
+  const [appPasswordError, setAppPasswordError] = useState('');
 
   const [folder, setFolder] = useState(safeInitialTab);
   const [searchQuery, setSearchQuery] = useState('');
@@ -851,6 +864,42 @@ export default function GmailClient({
     }
   };
 
+  const handleConnectAppPassword = async (event) => {
+    event.preventDefault();
+    setAppPasswordError('');
+    setConnectingAppPassword(true);
+    try {
+      const res = await fetch('/api/gmail/connect-app-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          gmailAddress: appPasswordEmail.trim(),
+          appPassword: appPasswordValue,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to connect Gmail with App Password.');
+      }
+      setConnection(data.connection);
+      setAppPasswordValue('');
+      setShowAppPasswordModal(false);
+      setFeedback({
+        type: 'success',
+        text: `Gmail connected via App Password (${data.connection.gmailAddress}) — loading your inbox...`,
+      });
+      setMessages([]);
+      setNextPageToken(null);
+      setSelectedId(null);
+      setSelectedEmail(null);
+      await fetchBatch({ targetFolder: 'inbox', targetQuery: '', append: false, force: true });
+    } catch (err) {
+      setAppPasswordError(err?.message || 'Could not verify Gmail App Password.');
+    } finally {
+      setConnectingAppPassword(false);
+    }
+  };
+
   const handleSendCompose = async (event) => {
     event.preventDefault();
     if (!composeTo.trim() || !composeBody.trim()) return;
@@ -1080,9 +1129,11 @@ export default function GmailClient({
           senderName: senderParsed.name,
           senderEmail: senderParsed.email,
           originalSubject: selectedEmail.subject,
+          attachments: replyAttachments,
         }),
       });
       const data = await res.json();
+      if (res.ok) setReplyAttachments([]);
       if (!res.ok) {
         throw new Error(data.error || 'Failed to send Gmail reply');
       }
@@ -1309,6 +1360,24 @@ export default function GmailClient({
           <div className="gm-account-badge">
             <span className={`status-dot ${connection.connected ? 'connected' : 'disconnected'}`} />
             <span>{connection.gmailAddress || 'Not Connected'}</span>
+            {connection.connected && connection.connectionType === 'imap_smtp' && (
+              <span
+                className="badge badge-success"
+                style={{ fontSize: '0.68rem', padding: '1px 6px', marginLeft: 4 }}
+                title="Connected via encrypted Gmail App Password (IMAP/SMTP)"
+              >
+                App Password
+              </span>
+            )}
+            {connection.connected && connection.connectionType === 'oauth' && (
+              <span
+                className="badge badge-info"
+                style={{ fontSize: '0.68rem', padding: '1px 6px', marginLeft: 4 }}
+                title="Connected via Google OAuth"
+              >
+                OAuth
+              </span>
+            )}
             <button
               type="button"
               className="gm-icon-circle"
@@ -1359,10 +1428,21 @@ export default function GmailClient({
               </button>
             </>
           )}
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => {
+              setAppPasswordError('');
+              setShowAppPasswordModal(true);
+            }}
+          >
+            <KeyRound size={14} />
+            <span>{connection.connected ? 'App Password' : 'Connect with App Password'}</span>
+          </button>
           {oauthConfigured && (
             <a href="/api/auth/google?mode=connect&next=/emails" className="btn btn-sm">
               <Mail size={14} />
-              <span>{connection.connected ? 'Switch Account' : 'Connect Gmail'}</span>
+              <span>{connection.connected ? 'Switch via OAuth' : 'Connect via OAuth'}</span>
             </a>
           )}
           {connection.connected && (
@@ -1441,21 +1521,175 @@ export default function GmailClient({
 
       {!connection.connected ? (
         <div className="card">
-          <div className="card-body" style={{ textAlign: 'center', padding: '56px 20px' }}>
-            <div className="gm-empty-icon" style={{ margin: '0 auto 12px' }}>
-              <Mail size={26} />
+          <div className="card-body" style={{ maxWidth: 520, margin: '0 auto', padding: '40px 24px' }}>
+            <div style={{ textAlign: 'center', marginBottom: 22 }}>
+              <div className="gm-empty-icon" style={{ margin: '0 auto 12px' }}>
+                <KeyRound size={24} />
+              </div>
+              <h2 className="card-title" style={{ marginBottom: 6 }}>
+                Connect your Gmail Account
+              </h2>
+              <p className="page-subtitle" style={{ marginBottom: 0 }}>
+                Use a <strong>Gmail App Password</strong> (IMAP/SMTP) — works with any personal{' '}
+                <code>@gmail.com</code> account with <strong>zero Google warning popup</strong>.
+              </p>
             </div>
-            <h2 className="card-title" style={{ marginBottom: 6 }}>
-              Connect your Gmail Account
-            </h2>
-            <p className="page-subtitle" style={{ marginBottom: 18 }}>
-              Connect Gmail to browse all folders, run Gemini AI filtering, and send AI replies.
-            </p>
+
+            {appPasswordError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: 14 }}>
+                <AlertCircle size={16} />
+                <span>{appPasswordError}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleConnectAppPassword}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <div>
+                <label
+                  htmlFor="imap-gmail-address"
+                  style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 5 }}
+                >
+                  Gmail Address
+                </label>
+                <input
+                  id="imap-gmail-address"
+                  type="email"
+                  required
+                  placeholder="yourname@gmail.com"
+                  value={appPasswordEmail}
+                  onChange={(e) => setAppPasswordEmail(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '0.62rem 0.85rem',
+                    borderRadius: 10,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface)',
+                    color: 'var(--text)',
+                    fontSize: '0.9rem',
+                  }}
+                />
+              </div>
+
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 }}>
+                  <label
+                    htmlFor="imap-app-password"
+                    style={{ fontSize: '0.82rem', fontWeight: 600 }}
+                  >
+                    16-Character Google App Password
+                  </label>
+                  <a
+                    href="https://myaccount.google.com/apppasswords"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ fontSize: '0.78rem', color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
+                  >
+                    <span>Generate App Password</span>
+                    <ExternalLink size={11} />
+                  </a>
+                </div>
+                <div style={{ position: 'relative' }}>
+                  <input
+                    id="imap-app-password"
+                    type={showAppPassword ? 'text' : 'password'}
+                    required
+                    placeholder="abcd efgh ijkl mnop"
+                    value={appPasswordValue}
+                    onChange={(e) => setAppPasswordValue(e.target.value)}
+                    style={{
+                      width: '100%',
+                      padding: '0.62rem 2.5rem 0.62rem 0.85rem',
+                      borderRadius: 10,
+                      border: '1px solid var(--border)',
+                      background: 'var(--surface)',
+                      color: 'var(--text)',
+                      fontSize: '0.9rem',
+                      letterSpacing: showAppPassword ? '0.06em' : '0.12em',
+                    }}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowAppPassword((prev) => !prev)}
+                    aria-label={showAppPassword ? 'Hide App Password' : 'Show App Password'}
+                    style={{
+                      position: 'absolute',
+                      right: 10,
+                      top: '50%',
+                      transform: 'translateY(-50%)',
+                      background: 'none',
+                      border: 'none',
+                      color: 'var(--text-muted)',
+                      cursor: 'pointer',
+                      padding: 2,
+                    }}
+                  >
+                    {showAppPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </button>
+                </div>
+              </div>
+
+              <div
+                style={{
+                  fontSize: '0.78rem',
+                  color: 'var(--text-muted)',
+                  padding: '0.6rem 0.8rem',
+                  borderRadius: 10,
+                  background: 'var(--surface-muted)',
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: 8,
+                }}
+              >
+                <ShieldCheck size={15} style={{ flexShrink: 0, marginTop: 2, color: 'var(--accent)' }} />
+                <div>
+                  Enable <strong>2-Step Verification</strong> in your Google Account, create an App
+                  Password named <code>ProjectHub</code>, and paste the 16-character code here.
+                  Encrypted with AES-256-GCM before storage.
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={connectingAppPassword}
+                style={{ width: '100%', justifyContent: 'center', padding: '0.68rem' }}
+              >
+                {connectingAppPassword ? <Loader2 size={16} className="spin-icon" /> : <KeyRound size={16} />}
+                <span>
+                  {connectingAppPassword ? 'Verifying & Connecting...' : 'Connect Gmail via App Password'}
+                </span>
+              </button>
+            </form>
+
             {oauthConfigured && (
-              <a href="/api/auth/google?mode=connect&next=/emails" className="btn btn-primary">
-                <Mail size={16} />
-                <span>Connect Gmail</span>
-              </a>
+              <>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    margin: '18px 0 14px',
+                    color: 'var(--text-muted)',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                  <span>or connect with Google OAuth</span>
+                  <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <a
+                    href="/api/auth/google?mode=connect&next=/emails"
+                    className="btn"
+                    style={{ width: '100%', justifyContent: 'center' }}
+                  >
+                    <Mail size={15} />
+                    <span>Connect Gmail via Google OAuth</span>
+                  </a>
+                </div>
+              </>
             )}
           </div>
         </div>
@@ -2862,6 +3096,119 @@ export default function GmailClient({
                 />
               )}
             </div>
+          </div>
+        </div>
+      )}
+
+      {showAppPasswordModal && (
+        <div
+          className="modal-backdrop"
+          onClick={() => !connectingAppPassword && setShowAppPasswordModal(false)}
+          role="dialog"
+          aria-modal="true"
+          aria-label="Connect Gmail via App Password"
+        >
+          <div
+            className="modal-card"
+            style={{ maxWidth: 460 }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="gm-reply-header">
+              <div className="gm-reply-title">
+                <KeyRound size={16} />
+                <span>Connect Gmail via App Password</span>
+              </div>
+              <button
+                type="button"
+                className="gm-icon-circle"
+                onClick={() => setShowAppPasswordModal(false)}
+                aria-label="Close modal"
+                disabled={connectingAppPassword}
+              >
+                <X size={15} />
+              </button>
+            </div>
+
+            {appPasswordError && (
+              <div className="alert-banner alert-danger" style={{ marginBottom: 12 }}>
+                <AlertCircle size={15} />
+                <span>{appPasswordError}</span>
+              </div>
+            )}
+
+            <form
+              onSubmit={handleConnectAppPassword}
+              style={{ display: 'flex', flexDirection: 'column', gap: 12 }}
+            >
+              <div>
+                <label
+                  htmlFor="modal-imap-email"
+                  style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, marginBottom: 5 }}
+                >
+                  Gmail Address
+                </label>
+                <input
+                  id="modal-imap-email"
+                  type="email"
+                  required
+                  placeholder="yourname@gmail.com"
+                  value={appPasswordEmail}
+                  onChange={(e) => setAppPasswordEmail(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '0.6rem 0.8rem',
+                    borderRadius: 10,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface)',
+                    color: 'var(--text)',
+                  }}
+                />
+              </div>
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 5 }}>
+                  <label htmlFor="modal-imap-pass" style={{ fontSize: '0.82rem', fontWeight: 600 }}>
+                    16-Character Google App Password
+                  </label>
+                  <a
+                    href="https://myaccount.google.com/apppasswords"
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{ fontSize: '0.76rem', color: 'var(--accent)' }}
+                  >
+                    Get App Password ↗
+                  </a>
+                </div>
+                <input
+                  id="modal-imap-pass"
+                  type={showAppPassword ? 'text' : 'password'}
+                  required
+                  placeholder="abcd efgh ijkl mnop"
+                  value={appPasswordValue}
+                  onChange={(e) => setAppPasswordValue(e.target.value)}
+                  style={{
+                    width: '100%',
+                    padding: '0.6rem 0.8rem',
+                    borderRadius: 10,
+                    border: '1px solid var(--border)',
+                    background: 'var(--surface)',
+                    color: 'var(--text)',
+                  }}
+                />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
+                <button
+                  type="button"
+                  className="btn btn-sm"
+                  onClick={() => setShowAppPasswordModal(false)}
+                  disabled={connectingAppPassword}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-sm btn-primary" disabled={connectingAppPassword}>
+                  {connectingAppPassword ? 'Verifying...' : 'Verify & Connect'}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

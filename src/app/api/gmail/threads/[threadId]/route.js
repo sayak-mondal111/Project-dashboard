@@ -5,7 +5,8 @@ import {
   gmailFetch,
   parseGmailPayload,
 } from '@/lib/gmail-api';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { getImapThreadMessages, isImapThreadId } from '@/lib/gmail-imap';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -24,10 +25,22 @@ export async function GET(request, { params }) {
   const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
 
   try {
-    const { accessToken, updatedFallbackCookie } = await getValidGmailAccessToken(
-      session,
-      fallbackCookie
-    );
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+    const { updatedFallbackCookie } = creds;
+
+    if (creds.mode === 'imap' || isImapThreadId(threadId)) {
+      if (creds.mode !== 'imap') {
+        return NextResponse.json({ threadId, messages: [] });
+      }
+      const messages = await getImapThreadMessages({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+        threadId,
+      });
+      return NextResponse.json({ threadId, messages });
+    }
+
+    const { accessToken } = creds;
 
     const thread = await gmailFetch(
       accessToken,

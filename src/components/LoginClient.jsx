@@ -88,10 +88,10 @@ export default function LoginClient({
           </div>
         </div>
 
-        <h1 className="auth-title">Sign in with Gmail</h1>
+        <h1 className="auth-title">Sign in to ProjectHub</h1>
         <p className="auth-subtitle">
-          Sign in with your Google account to access the dashboard and connect your Gmail inbox for
-          project tracking.
+          Sign in with your Email &amp; Password or Google account. Connect your Gmail inbox anytime
+          inside Mail using a 16-character App Password (no Google warning popup).
         </p>
 
         {errorText && (

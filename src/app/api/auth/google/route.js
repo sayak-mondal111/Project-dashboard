@@ -41,6 +41,7 @@ export async function GET(request) {
     redirectUri: oauthConfig.redirectUri,
     state,
     codeChallenge,
+    mode,
     loginHint: mode === 'connect' ? session?.email || '' : '',
   });
 

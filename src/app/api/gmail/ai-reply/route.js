@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { draftEmailReplyWithGemini, getGeminiConfig } from '@/lib/gemini';
 import { extractHeader, gmailFetch, parseGmailPayload } from '@/lib/gmail-api';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { getImapMessageDetail, isImapMessageId } from '@/lib/gmail-imap';
 import { getSessionFromRequest, GMAIL_FALLBACK_COOKIE_NAME } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -28,21 +29,37 @@ export async function POST(request) {
 
     if (!emailData && body?.messageId) {
       const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
-      const { accessToken } = await getValidGmailAccessToken(session, fallbackCookie);
-      const msg = await gmailFetch(
-        accessToken,
-        `/messages/${encodeURIComponent(body.messageId)}?format=full`
-      );
-      const headers = msg.payload?.headers || [];
-      const parsed = parseGmailPayload(msg.payload);
-      emailData = {
-        from: extractHeader(headers, 'From'),
-        to: extractHeader(headers, 'To'),
-        subject: extractHeader(headers, 'Subject') || '(No Subject)',
-        snippet: msg.snippet || '',
-        bodyText: parsed.bodyText,
-        bodyHtml: parsed.bodyHtml,
-      };
+      const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+      if (creds.mode === 'imap' || isImapMessageId(body.messageId)) {
+        const detail = await getImapMessageDetail({
+          gmailAddress: creds.gmailAddress,
+          appPassword: creds.appPassword,
+          messageId: body.messageId,
+        });
+        emailData = {
+          from: detail.from,
+          to: detail.to,
+          subject: detail.subject,
+          snippet: detail.snippet,
+          bodyText: detail.bodyText,
+          bodyHtml: detail.bodyHtml,
+        };
+      } else {
+        const msg = await gmailFetch(
+          creds.accessToken,
+          `/messages/${encodeURIComponent(body.messageId)}?format=full`
+        );
+        const headers = msg.payload?.headers || [];
+        const parsed = parseGmailPayload(msg.payload);
+        emailData = {
+          from: extractHeader(headers, 'From'),
+          to: extractHeader(headers, 'To'),
+          subject: extractHeader(headers, 'Subject') || '(No Subject)',
+          snippet: msg.snippet || '',
+          bodyText: parsed.bodyText,
+          bodyHtml: parsed.bodyHtml,
+        };
+      }
     }
 
     if (!emailData) {

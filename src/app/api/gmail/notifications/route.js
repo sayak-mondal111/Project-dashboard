@@ -5,7 +5,8 @@ import {
   gmailFetch,
   mapWithConcurrency,
 } from '@/lib/gmail-api';
-import { getValidGmailAccessToken } from '@/lib/gmail-auth';
+import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
+import { listImapMessages } from '@/lib/gmail-imap';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -23,10 +24,32 @@ export async function GET(request) {
   const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
 
   try {
-    const { accessToken, gmailAddress, updatedFallbackCookie } = await getValidGmailAccessToken(
-      session,
-      fallbackCookie
-    );
+    const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+    const { gmailAddress, updatedFallbackCookie } = creds;
+
+    if (creds.mode === 'imap') {
+      const imapRes = await listImapMessages({
+        gmailAddress: creds.gmailAddress,
+        appPassword: creds.appPassword,
+        folder: 'unread',
+        maxResults: 8,
+      });
+      return NextResponse.json({
+        connected: true,
+        gmailAddress,
+        unreadCount: imapRes.resultSizeEstimate || imapRes.messages.length,
+        items: imapRes.messages.map((m) => ({
+          id: m.id,
+          from: m.from,
+          subject: m.subject,
+          date: m.date,
+          internalDate: m.internalDate,
+          snippet: m.snippet || '',
+        })),
+      });
+    }
+
+    const { accessToken } = creds;
 
     const qs = new URLSearchParams({
       maxResults: '8',
