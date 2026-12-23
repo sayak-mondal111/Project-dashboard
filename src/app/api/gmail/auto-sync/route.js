@@ -9,6 +9,7 @@ import {
   getSessionFromRequest,
   GMAIL_FALLBACK_COOKIE_NAME,
 } from '@/lib/session';
+import { autoCompleteTasksForMessage } from '@/lib/task-automation';
 import { listWorkItems, upsertWorkItem } from '@/lib/work-items';
 
 export const dynamic = 'force-dynamic';
@@ -81,6 +82,10 @@ export async function POST(request) {
               gmailThreadId: item.gmail_thread_id,
               workStatus: 'completed',
             });
+            await autoCompleteTasksForMessage({
+              userId: session.userId || null,
+              gmailMessageId: item.gmail_message_id,
+            });
             autoCompletedCount += 1;
           }
         }
@@ -110,6 +115,10 @@ export async function POST(request) {
                 gmailMessageId: item.gmail_message_id,
                 gmailThreadId: item.gmail_thread_id,
                 workStatus: 'completed',
+              });
+              await autoCompleteTasksForMessage({
+                userId: session.userId || null,
+                gmailMessageId: item.gmail_message_id,
               });
               autoCompletedCount += 1;
             }

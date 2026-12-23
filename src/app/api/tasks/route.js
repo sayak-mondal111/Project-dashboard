@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDbConfig, query } from '@/lib/db';
 import { getSessionFromRequest } from '@/lib/session';
+import { autoEscalateTaskPriorities } from '@/lib/task-automation';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,6 +10,7 @@ const VALID_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'];
 
 export async function listAllTasks(userId = null) {
   if (!getDbConfig().configured) return [];
+  await autoEscalateTaskPriorities(userId);
   const userClause = userId ? 'WHERE t.created_by = ?' : '';
   const params = userId ? [userId] : [];
   try {

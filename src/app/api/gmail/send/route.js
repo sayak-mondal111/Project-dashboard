@@ -7,6 +7,7 @@ import {
   getSessionFromRequest,
   GMAIL_FALLBACK_COOKIE_NAME,
 } from '@/lib/session';
+import { autoCompleteTasksForMessage } from '@/lib/task-automation';
 import { upsertWorkItem } from '@/lib/work-items';
 
 export const dynamic = 'force-dynamic';
@@ -142,6 +143,7 @@ export async function POST(request) {
     }
 
     let completedWorkItem = null;
+    let completedTasksCount = 0;
     if (getDbConfig().configured && messageId) {
       try {
         completedWorkItem = await upsertWorkItem({
@@ -156,6 +158,10 @@ export async function POST(request) {
       } catch {
         // Non-fatal work item update
       }
+      completedTasksCount = await autoCompleteTasksForMessage({
+        userId: session.userId || null,
+        gmailMessageId: messageId,
+      });
     }
 
     if (getDbConfig().configured && session.userId) {
@@ -174,6 +180,7 @@ export async function POST(request) {
       id: sendJson.id,
       threadId: sendJson.threadId || threadId,
       workItem: completedWorkItem,
+      completedTasksCount,
     });
 
     if (updatedFallbackCookie) {

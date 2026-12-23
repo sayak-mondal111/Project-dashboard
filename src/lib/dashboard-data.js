@@ -1,4 +1,5 @@
 import { getDbConfig, query } from './db';
+import { autoEscalateTaskPriorities } from './task-automation';
 
 export const ALL_PROJECT_STATUSES = [
   'Not Started',
@@ -179,6 +180,7 @@ export async function fetchDashboardData(
     in7Days.setDate(in7Days.getDate() + 7);
 
     const userId = session?.userId || null;
+    await autoEscalateTaskPriorities(userId);
     const projectUserFilter = userId ? 'AND p.created_by = ?' : '';
     const clientUserFilter = userId ? 'WHERE created_by = ?' : '';
     const taskUserFilter = userId ? 'WHERE t.created_by = ?' : '';
