@@ -56,22 +56,18 @@ export function buildGoogleAuthUrl({
   mode = 'login',
   loginHint = '',
 }) {
-  const isConnect = mode === 'connect';
   const params = new URLSearchParams({
     client_id: clientId,
     redirect_uri: redirectUri,
     response_type: 'code',
-    scope: (isConnect ? GOOGLE_GMAIL_SCOPES : GOOGLE_LOGIN_SCOPES).join(' '),
-    prompt: isConnect ? 'consent select_account' : 'select_account',
+    scope: GOOGLE_GMAIL_SCOPES.join(' '),
+    access_type: 'offline',
+    include_granted_scopes: 'true',
+    prompt: 'consent select_account',
     state,
     code_challenge: codeChallenge,
     code_challenge_method: 'S256',
   });
-
-  if (isConnect) {
-    params.set('access_type', 'offline');
-    params.set('include_granted_scopes', 'true');
-  }
 
   if (loginHint) {
     params.set('login_hint', loginHint);
@@ -155,8 +151,8 @@ export async function persistGoogleLogin({ profile, tokens, existingUserId = nul
   const expiresAt = tokens.expires_in
     ? new Date(Date.now() + Number(tokens.expires_in) * 1000)
     : null;
-  const grantedScopes = tokens.scope || (mode === 'connect' ? GOOGLE_GMAIL_SCOPES.join(' ') : GOOGLE_LOGIN_SCOPES.join(' '));
-  const shouldStoreGmailTokens = mode === 'connect' && hasGmailScope(grantedScopes);
+  const grantedScopes = tokens.scope || GOOGLE_GMAIL_SCOPES.join(' ');
+  const shouldStoreGmailTokens = hasGmailScope(grantedScopes);
 
   const dbConfig = getDbConfig();
   if (!dbConfig.configured) {
