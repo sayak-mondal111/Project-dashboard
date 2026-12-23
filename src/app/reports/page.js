@@ -10,10 +10,11 @@ export const dynamic = 'force-dynamic';
 
 export default async function ReportsPage() {
   const session = await getServerSession();
+  const userId = session?.userId || null;
   const [projects, clients, tasks, workItems] = await Promise.all([
-    listAllProjects(),
-    listAllClients(),
-    listAllTasks(),
+    listAllProjects(userId),
+    listAllClients(userId, [session?.gmailAddress, session?.email]),
+    listAllTasks(userId),
     listWorkItems(session?.gmailAddress || session?.email),
   ]);
 

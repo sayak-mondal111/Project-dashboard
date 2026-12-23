@@ -239,8 +239,10 @@ export async function PATCH(request) {
     }
 
     const existingRows = await query(
-      'SELECT id, client_id, name, category, description, status, priority, start_date, expected_completion_date, assigned_members FROM projects WHERE id = ? LIMIT 1',
-      [id]
+      session.userId
+        ? 'SELECT id, client_id, name, category, description, status, priority, start_date, expected_completion_date, assigned_members FROM projects WHERE id = ? AND created_by = ? LIMIT 1'
+        : 'SELECT id, client_id, name, category, description, status, priority, start_date, expected_completion_date, assigned_members FROM projects WHERE id = ? LIMIT 1',
+      session.userId ? [id, session.userId] : [id]
     );
     const existing = existingRows[0];
     if (!existing) {
@@ -293,8 +295,10 @@ export async function PATCH(request) {
       `UPDATE projects
        SET client_id = ?, name = ?, category = ?, description = ?, start_date = ?, expected_completion_date = ?,
            status = ?, priority = ?, assigned_members = ?, updated_at = CURRENT_TIMESTAMP
-       WHERE id = ?`,
-      [nextClientId, nextName, nextCategory, nextDesc, nextStart, nextDue, nextStatus, nextPriority, nextMembers, id]
+       WHERE id = ? ${session.userId ? 'AND created_by = ?' : ''}`,
+      session.userId
+        ? [nextClientId, nextName, nextCategory, nextDesc, nextStart, nextDue, nextStatus, nextPriority, nextMembers, id, session.userId]
+        : [nextClientId, nextName, nextCategory, nextDesc, nextStart, nextDue, nextStatus, nextPriority, nextMembers, id]
     );
 
     const updated = await query(
@@ -335,6 +339,11 @@ export async function DELETE(request) {
     return NextResponse.json({ error: 'Project ID is required.' }, { status: 400 });
   }
 
-  await query('UPDATE projects SET is_archived = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?', [id]);
+  await query(
+    session.userId
+      ? 'UPDATE projects SET is_archived = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND created_by = ?'
+      : 'UPDATE projects SET is_archived = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+    session.userId ? [id, session.userId] : [id]
+  );
   return NextResponse.json({ ok: true, id });
 }

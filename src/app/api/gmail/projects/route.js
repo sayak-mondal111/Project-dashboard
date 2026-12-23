@@ -16,13 +16,17 @@ async function upsertClient({ clientName, clientEmail, clientPhone, userId }) {
   let existing = [];
   if (cleanEmail) {
     existing = await query(
-      'SELECT id, client_name, email, phone FROM clients WHERE LOWER(email) = LOWER(?) LIMIT 1',
-      [cleanEmail]
+      userId
+        ? 'SELECT id, client_name, email, phone FROM clients WHERE LOWER(email) = LOWER(?) AND created_by = ? LIMIT 1'
+        : 'SELECT id, client_name, email, phone FROM clients WHERE LOWER(email) = LOWER(?) LIMIT 1',
+      userId ? [cleanEmail, userId] : [cleanEmail]
     );
   } else if (cleanName) {
     existing = await query(
-      'SELECT id, client_name, email, phone FROM clients WHERE LOWER(client_name) = LOWER(?) LIMIT 1',
-      [cleanName]
+      userId
+        ? 'SELECT id, client_name, email, phone FROM clients WHERE LOWER(client_name) = LOWER(?) AND created_by = ? LIMIT 1'
+        : 'SELECT id, client_name, email, phone FROM clients WHERE LOWER(client_name) = LOWER(?) LIMIT 1',
+      userId ? [cleanName, userId] : [cleanName]
     );
   }
 
@@ -72,12 +76,20 @@ export async function GET(request) {
 
   try {
     const rows = await query(
-      `SELECT p.id, p.name, p.status, p.client_id,
-              c.client_name, c.email AS client_email, c.phone AS client_phone
-       FROM projects p
-       LEFT JOIN clients c ON c.id = p.client_id
-       WHERE p.is_archived = 0
-       ORDER BY p.name ASC`
+      session.userId
+        ? `SELECT p.id, p.name, p.status, p.client_id,
+                  c.client_name, c.email AS client_email, c.phone AS client_phone
+           FROM projects p
+           LEFT JOIN clients c ON c.id = p.client_id
+           WHERE p.is_archived = 0 AND p.created_by = ?
+           ORDER BY p.name ASC`
+        : `SELECT p.id, p.name, p.status, p.client_id,
+                  c.client_name, c.email AS client_email, c.phone AS client_phone
+           FROM projects p
+           LEFT JOIN clients c ON c.id = p.client_id
+           WHERE p.is_archived = 0
+           ORDER BY p.name ASC`,
+      session.userId ? [session.userId] : []
     );
     return NextResponse.json({ projects: rows });
   } catch (err) {

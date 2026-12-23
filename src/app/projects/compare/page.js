@@ -9,9 +9,10 @@ export const dynamic = 'force-dynamic';
 
 export default async function ProjectComparePage() {
   const session = await getServerSession();
+  const userId = session?.userId || null;
   const [projects, tasks, workItems] = await Promise.all([
-    listAllProjects(),
-    listAllTasks(),
+    listAllProjects(userId),
+    listAllTasks(userId),
     listWorkItems(session?.gmailAddress || session?.email),
   ]);
 

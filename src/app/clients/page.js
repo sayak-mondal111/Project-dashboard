@@ -6,10 +6,11 @@ import { getServerSession } from '@/lib/session';
 export const dynamic = 'force-dynamic';
 
 export default async function ClientsPage() {
-  const [clients, session] = await Promise.all([
-    listAllClients(),
-    getServerSession(),
-  ]);
+  const session = await getServerSession();
+  const clients = await listAllClients(
+    session?.userId || null,
+    [session?.gmailAddress, session?.email]
+  );
 
   return (
     <ClientsClient
