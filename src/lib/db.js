@@ -34,12 +34,35 @@ export function getDbConfig() {
   return { configured: false, dialect: null };
 }
 
+function normalizePostgresUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    // Supabase Session Mode (port 5432) caps total connections at 15 across all Vercel instances.
+    // Automatically switch pooler hosts to Transaction Mode (port 6543) for serverless stability.
+    if (parsed.hostname.endsWith('.pooler.supabase.com') && (!parsed.port || parsed.port === '5432')) {
+      parsed.port = '6543';
+      return parsed.toString();
+    }
+  } catch {
+    // Fallback to raw URL
+  }
+  return rawUrl;
+}
+
 function getPgPool(connectionString) {
-  if (!globalForDb.__pgPool) {
+  const normalizedUrl = normalizePostgresUrl(connectionString);
+  if (!globalForDb.__pgPool || globalForDb.__pgPoolUrl !== normalizedUrl) {
+    if (globalForDb.__pgPool) {
+      globalForDb.__pgPool.end().catch(() => {});
+    }
+    globalForDb.__pgPoolUrl = normalizedUrl;
     globalForDb.__pgPool = new Pool({
-      connectionString,
-      max: 5,
-      ssl: connectionString.includes('localhost') || connectionString.includes('127.0.0.1')
+      connectionString: normalizedUrl,
+      max: 2,
+      idleTimeoutMillis: 10000,
+      connectionTimeoutMillis: 10000,
+      allowExitOnIdle: true,
+      ssl: normalizedUrl.includes('localhost') || normalizedUrl.includes('127.0.0.1')
         ? false
         : { rejectUnauthorized: false },
     });
