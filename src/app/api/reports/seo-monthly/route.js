@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { extractHeader, gmailFetch, parseGmailPayload } from '@/lib/gmail-api';
 import { searchImapSeoReports } from '@/lib/gmail-imap';
+import { searchNylasSeoReports } from '@/lib/nylas';
 import { getSessionFromRequest, GMAIL_FALLBACK_COOKIE_NAME } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,14 @@ export async function GET(request) {
     const projectQuery = String(searchParams.get('project') || '').trim();
     const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
     const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+
+    if (creds.mode === 'nylas') {
+      const reports = await searchNylasSeoReports({
+        grantId: creds.grantId,
+        projectQuery,
+      });
+      return NextResponse.json({ reports });
+    }
 
     if (creds.mode === 'imap') {
       const reports = await searchImapSeoReports({

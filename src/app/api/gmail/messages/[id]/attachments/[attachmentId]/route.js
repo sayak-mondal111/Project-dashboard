@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { decodeBase64UrlToBuffer, gmailFetch } from '@/lib/gmail-api';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { getImapAttachment, isImapMessageId } from '@/lib/gmail-imap';
+import { downloadNylasAttachment, isNylasMessageId } from '@/lib/nylas';
 import { getSessionFromRequest, GMAIL_FALLBACK_COOKIE_NAME } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,26 @@ export async function GET(request, { params }) {
 
   try {
     const creds = await getGmailConnectionCredentials(session, fallbackCookie);
+
+    if (creds.mode === 'nylas' || isNylasMessageId(id)) {
+      if (creds.mode !== 'nylas') {
+        return NextResponse.json({ error: 'Reconnect Gmail via Nylas to download this attachment.' }, { status: 400 });
+      }
+      const buffer = await downloadNylasAttachment({
+        grantId: creds.grantId,
+        messageId: id,
+        attachmentId,
+      });
+      return new NextResponse(buffer, {
+        status: 200,
+        headers: {
+          'Content-Type': mimeType,
+          'Content-Disposition': `${isInline ? 'inline' : 'attachment'}; filename="${filename}"`,
+          'Content-Length': String(buffer.length),
+          'Cache-Control': 'private, max-age=3600',
+        },
+      });
+    }
 
     if (creds.mode === 'imap' || isImapMessageId(id)) {
       if (creds.mode !== 'imap') {

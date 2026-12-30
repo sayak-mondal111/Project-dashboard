@@ -4,6 +4,7 @@ import { getDbConfig, query } from '@/lib/db';
 import { gmailFetch } from '@/lib/gmail-api';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { listImapLabels } from '@/lib/gmail-imap';
+import { listNylasFolders } from '@/lib/nylas';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -29,7 +30,9 @@ export async function POST(request) {
     const { updatedFallbackCookie } = creds;
 
     let userLabels = [];
-    if (creds.mode === 'imap') {
+    if (creds.mode === 'nylas') {
+      userLabels = await listNylasFolders({ grantId: creds.grantId });
+    } else if (creds.mode === 'imap') {
       userLabels = await listImapLabels({
         gmailAddress: creds.gmailAddress,
         appPassword: creds.appPassword,

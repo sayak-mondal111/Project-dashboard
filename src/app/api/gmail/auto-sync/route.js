@@ -4,6 +4,7 @@ import { classifyEmailsWithGemini, getGeminiConfig } from '@/lib/gemini';
 import { gmailFetch, mapWithConcurrency } from '@/lib/gmail-api';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { findImapRepliedThreadIds } from '@/lib/gmail-imap';
+import { findNylasRepliedThreadIds } from '@/lib/nylas';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -67,7 +68,31 @@ export async function POST(request) {
       (it) => (it.work_status === 'pending' || it.work_status === 'in_progress') && it.gmail_thread_id
     );
 
-    if (pendingItems.length > 0 && creds.mode === 'imap') {
+    if (pendingItems.length > 0 && creds.mode === 'nylas') {
+      try {
+        const repliedThreads = await findNylasRepliedThreadIds({
+          grantId: creds.grantId,
+          threadIds: pendingItems.map((it) => it.gmail_thread_id),
+        });
+        for (const item of pendingItems) {
+          if (repliedThreads.has(item.gmail_thread_id)) {
+            await upsertWorkItem({
+              userEmail,
+              gmailMessageId: item.gmail_message_id,
+              gmailThreadId: item.gmail_thread_id,
+              workStatus: 'completed',
+            });
+            await autoCompleteTasksForMessage({
+              userId: session.userId || null,
+              gmailMessageId: item.gmail_message_id,
+            });
+            autoCompletedCount += 1;
+          }
+        }
+      } catch {
+        // Non-fatal Nylas sent check failure
+      }
+    } else if (pendingItems.length > 0 && creds.mode === 'imap') {
       try {
         const repliedThreads = await findImapRepliedThreadIds({
           gmailAddress: creds.gmailAddress,

@@ -7,6 +7,7 @@ import {
 } from '@/lib/gmail-api';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { listImapMessages } from '@/lib/gmail-imap';
+import { listNylasMessages } from '@/lib/nylas';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -26,6 +27,27 @@ export async function GET(request) {
   try {
     const creds = await getGmailConnectionCredentials(session, fallbackCookie);
     const { gmailAddress, updatedFallbackCookie } = creds;
+
+    if (creds.mode === 'nylas') {
+      const nRes = await listNylasMessages({
+        grantId: creds.grantId,
+        folder: 'unread',
+        maxResults: 8,
+      });
+      return NextResponse.json({
+        connected: true,
+        gmailAddress,
+        unreadCount: nRes.resultSizeEstimate || nRes.messages.length,
+        items: nRes.messages.map((m) => ({
+          id: m.id,
+          from: m.from,
+          subject: m.subject,
+          date: m.date,
+          internalDate: m.internalDate,
+          snippet: m.snippet || '',
+        })),
+      });
+    }
 
     if (creds.mode === 'imap') {
       const imapRes = await listImapMessages({

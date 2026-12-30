@@ -1,5 +1,6 @@
 import { decryptPayload, decryptSecret, encryptPayload, encryptSecret } from './crypto';
 import { getDbConfig, query } from './db';
+import { revokeNylasGrant } from './nylas';
 
 export const GOOGLE_LOGIN_SCOPES = ['openid', 'email', 'profile'];
 
@@ -14,6 +15,7 @@ export const GOOGLE_GMAIL_SCOPES = [
 
 export const GOOGLE_OAUTH_SCOPES = GOOGLE_GMAIL_SCOPES;
 export const IMAP_SCOPE_MARKER = 'imap_smtp';
+export const NYLAS_SCOPE_MARKER = 'nylas';
 
 const GOOGLE_AUTH_ENDPOINT = 'https://accounts.google.com/o/oauth2/v2/auth';
 const GOOGLE_TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token';
@@ -365,6 +367,65 @@ export async function persistGmailAppPassword({ session, gmailAddress, appPasswo
 }
 
 /**
+ * Encrypts and stores a Nylas v3 grant_id in connected_accounts (or cookie fallback).
+ */
+export async function persistNylasGrant({ session, grantId, email }) {
+  const cleanEmail = String(email || session?.email || '').trim().toLowerCase();
+  const cleanGrant = String(grantId || '').trim();
+  if (!cleanGrant) throw new Error('Missing Nylas grant ID.');
+
+  const dbConfig = getDbConfig();
+  if (!dbConfig.configured || !session?.userId) {
+    const fallbackTokenPayload = await encryptPayload({
+      connectionType: 'nylas',
+      gmailAddress: cleanEmail,
+      grantId: cleanGrant,
+      scopes: NYLAS_SCOPE_MARKER,
+    });
+    return { persistedToDb: false, fallbackTokenCookie: fallbackTokenPayload, gmailAddress: cleanEmail };
+  }
+
+  const encryptedGrant = await encryptSecret(cleanGrant);
+  const existingRows = await query(
+    'SELECT id FROM connected_accounts WHERE user_id = ? AND gmail_address = ? LIMIT 1',
+    [session.userId, cleanEmail]
+  );
+
+  if (existingRows[0]) {
+    await query(
+      `UPDATE connected_accounts
+       SET encrypted_access_token = ?,
+           encrypted_refresh_token = NULL,
+           token_expires_at = NULL,
+           scopes = ?,
+           status = 'connected',
+           last_error = NULL,
+           updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [encryptedGrant, NYLAS_SCOPE_MARKER, existingRows[0].id]
+    );
+  } else {
+    await query(
+      `INSERT INTO connected_accounts
+        (user_id, gmail_address, encrypted_access_token, encrypted_refresh_token, token_expires_at, scopes, status)
+       VALUES (?, ?, ?, NULL, NULL, ?, 'connected')`,
+      [session.userId, cleanEmail, encryptedGrant, NYLAS_SCOPE_MARKER]
+    );
+  }
+
+  try {
+    await query(
+      'INSERT INTO activity_logs (user_id, action, entity_type, entity_id, details) VALUES (?, ?, ?, ?, ?)',
+      [session.userId, 'gmail_connected_nylas', 'connected_account', session.userId, `Connected Gmail via Nylas: ${cleanEmail}`]
+    );
+  } catch {
+    // Non-fatal
+  }
+
+  return { persistedToDb: true, fallbackTokenCookie: null, gmailAddress: cleanEmail };
+}
+
+/**
  * Fetches current Gmail connection metadata for a signed-in user (never exposes raw tokens/passwords).
  */
 export async function getGmailConnectionSummary(session, fallbackTokenCookie = null) {
@@ -394,10 +455,13 @@ export async function getGmailConnectionSummary(session, fallbackTokenCookie = n
       );
       const acct = rows[0];
       if (acct) {
-        const isImap = String(acct.scopes || '').trim() === IMAP_SCOPE_MARKER;
+        const scopeStr = String(acct.scopes || '').trim();
+        const isImap = scopeStr === IMAP_SCOPE_MARKER;
+        const isNylas = scopeStr === NYLAS_SCOPE_MARKER;
         return {
           connected: acct.status === 'connected',
-          connectionType: acct.status === 'connected' ? (isImap ? 'imap_smtp' : 'oauth') : null,
+          connectionType:
+            acct.status === 'connected' ? (isNylas ? 'nylas' : isImap ? 'imap_smtp' : 'oauth') : null,
           gmailAddress: acct.gmail_address,
           status: acct.status,
           scopes: acct.scopes ? acct.scopes.split(/\s+/).filter(Boolean) : [],
@@ -424,6 +488,19 @@ export async function getGmailConnectionSummary(session, fallbackTokenCookie = n
 
   if (fallbackTokenCookie) {
     const parsed = await decryptPayload(fallbackTokenCookie);
+    if (parsed?.gmailAddress && parsed?.grantId) {
+      return {
+        connected: true,
+        connectionType: 'nylas',
+        gmailAddress: parsed.gmailAddress,
+        status: 'connected',
+        scopes: [NYLAS_SCOPE_MARKER],
+        tokenExpiresAt: null,
+        lastSyncedAt: null,
+        lastError: null,
+        storageMode: 'cookie',
+      };
+    }
     if (parsed?.gmailAddress && parsed?.appPassword) {
       return {
         connected: true,
@@ -516,6 +593,21 @@ export async function getGmailConnectionCredentials(session, fallbackTokenCookie
       throw new Error('No connected Gmail account found.');
     }
 
+    if (String(acct.scopes || '').trim() === NYLAS_SCOPE_MARKER) {
+      const grantId = await decryptSecret(acct.encrypted_access_token);
+      if (!grantId) {
+        throw new Error('Stored Nylas grant could not be decrypted. Please reconnect Gmail.');
+      }
+      return {
+        mode: 'nylas',
+        grantId,
+        gmailAddress: acct.gmail_address,
+        appPassword: null,
+        accessToken: null,
+        updatedFallbackCookie: null,
+      };
+    }
+
     if (String(acct.scopes || '').trim() === IMAP_SCOPE_MARKER) {
       const appPassword = await decryptSecret(acct.encrypted_access_token);
       if (!appPassword) {
@@ -582,6 +674,16 @@ export async function getGmailConnectionCredentials(session, fallbackTokenCookie
 
   if (fallbackTokenCookie) {
     const parsed = await decryptPayload(fallbackTokenCookie);
+    if (parsed?.gmailAddress && parsed?.grantId) {
+      return {
+        mode: 'nylas',
+        grantId: parsed.grantId,
+        gmailAddress: parsed.gmailAddress,
+        appPassword: null,
+        accessToken: null,
+        updatedFallbackCookie: null,
+      };
+    }
     if (parsed?.gmailAddress && parsed?.appPassword) {
       return {
         mode: 'imap',
@@ -639,7 +741,7 @@ export async function getGmailConnectionCredentials(session, fallbackTokenCookie
  */
 export async function getValidGmailAccessToken(session, fallbackTokenCookie = null) {
   const creds = await getGmailConnectionCredentials(session, fallbackTokenCookie);
-  if (creds.mode === 'imap') {
+  if (creds.mode === 'imap' || creds.mode === 'nylas') {
     throw new Error('This endpoint requires Google OAuth.');
   }
   return {
@@ -664,7 +766,13 @@ export async function disconnectGmailAccount(session, fallbackTokenCookie = null
       [session.userId]
     );
     for (const row of rows) {
-      if (String(row.scopes || '').trim() === IMAP_SCOPE_MARKER) continue;
+      const scopeStr = String(row.scopes || '').trim();
+      if (scopeStr === IMAP_SCOPE_MARKER) continue;
+      if (scopeStr === NYLAS_SCOPE_MARKER) {
+        const grantId = await decryptSecret(row.encrypted_access_token);
+        if (grantId) await revokeNylasGrant({ grantId });
+        continue;
+      }
       const refresh = await decryptSecret(row.encrypted_refresh_token);
       const access = await decryptSecret(row.encrypted_access_token);
       tokenToRevoke = tokenToRevoke || refresh || access;

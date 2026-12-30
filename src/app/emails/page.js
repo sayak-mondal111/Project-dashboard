@@ -3,6 +3,7 @@ import GmailClient from '@/components/GmailClient';
 import { getDbConfig } from '@/lib/db';
 import { getGeminiConfig } from '@/lib/gemini';
 import { getGmailConnectionSummary, getGoogleOAuthConfig } from '@/lib/gmail-auth';
+import { getNylasConfig } from '@/lib/nylas';
 import { getServerSession, GMAIL_FALLBACK_COOKIE_NAME } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,7 @@ export default async function EmailsPage({ searchParams }) {
   const dbConnected = getDbConfig().configured;
 
   const oauthConfig = getGoogleOAuthConfig();
+  const nylasConfig = getNylasConfig();
   const geminiConfig = getGeminiConfig();
 
   return (
@@ -25,6 +27,7 @@ export default async function EmailsPage({ searchParams }) {
       initialConnection={connection}
       dbConnected={dbConnected}
       oauthConfigured={Boolean(oauthConfig.clientId && oauthConfig.clientSecret)}
+      nylasConfigured={Boolean(nylasConfig.apiKey && nylasConfig.clientId)}
       geminiConfigured={geminiConfig.configured}
       justConnected={params?.connected === '1'}
       initialTab={typeof params?.tab === 'string' ? params.tab : 'inbox'}

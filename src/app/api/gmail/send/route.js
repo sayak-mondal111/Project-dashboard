@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { getDbConfig, query } from '@/lib/db';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { sendSmtpEmail } from '@/lib/gmail-imap';
+import { sendNylasEmail } from '@/lib/nylas';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -98,7 +99,16 @@ export async function POST(request) {
     const { updatedFallbackCookie } = creds;
 
     let sendJson = null;
-    if (creds.mode === 'imap') {
+    if (creds.mode === 'nylas') {
+      sendJson = await sendNylasEmail({
+        grantId: creds.grantId,
+        to,
+        subject: subject || '(No Subject)',
+        bodyText,
+        replyToMessageId: messageId,
+        attachments,
+      });
+    } else if (creds.mode === 'imap') {
       sendJson = await sendSmtpEmail({
         gmailAddress: creds.gmailAddress,
         appPassword: creds.appPassword,

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { isImapMessageId, performImapAction } from '@/lib/gmail-imap';
+import { isNylasMessageId, performNylasAction } from '@/lib/nylas';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -29,6 +30,21 @@ export async function POST(request) {
 
     const creds = await getGmailConnectionCredentials(session, fallbackCookie);
     const { updatedFallbackCookie } = creds;
+
+    if (creds.mode === 'nylas' || isNylasMessageId(messageId)) {
+      if (creds.mode !== 'nylas') {
+        return NextResponse.json({ error: 'Reconnect Gmail via Nylas to perform this action.' }, { status: 400 });
+      }
+      await performNylasAction({ grantId: creds.grantId, messageId, action });
+      if (action === 'trash') {
+        try {
+          await deleteWorkItem(session.gmailAddress || session.email, messageId);
+        } catch {
+          // Non-fatal cleanup
+        }
+      }
+      return NextResponse.json({ ok: true, action, messageId });
+    }
 
     if (creds.mode === 'imap' || isImapMessageId(messageId)) {
       if (creds.mode !== 'imap') {

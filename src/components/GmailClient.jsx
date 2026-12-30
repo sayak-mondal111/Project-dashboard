@@ -263,6 +263,7 @@ export default function GmailClient({
   initialConnection,
   dbConnected = false,
   oauthConfigured = false,
+  nylasConfigured = false,
   geminiConfigured = false,
   justConnected = false,
   initialTab = 'inbox',
@@ -1360,6 +1361,15 @@ export default function GmailClient({
           <div className="gm-account-badge">
             <span className={`status-dot ${connection.connected ? 'connected' : 'disconnected'}`} />
             <span>{connection.gmailAddress || 'Not Connected'}</span>
+            {connection.connected && connection.connectionType === 'nylas' && (
+              <span
+                className="badge badge-success"
+                style={{ fontSize: '0.68rem', padding: '1px 6px', marginLeft: 4 }}
+                title="Connected via Nylas v3 pre-verified Gmail API"
+              >
+                Nylas
+              </span>
+            )}
             {connection.connected && connection.connectionType === 'imap_smtp' && (
               <span
                 className="badge badge-success"
@@ -1427,6 +1437,12 @@ export default function GmailClient({
                 <span>{loadingList || autoSyncing ? 'Syncing...' : 'Refresh'}</span>
               </button>
             </>
+          )}
+          {nylasConfigured && (
+            <a href="/api/auth/nylas?next=/emails" className="btn btn-sm btn-primary">
+              <Mail size={14} />
+              <span>{connection.connected ? 'Switch via Nylas' : 'Connect via Nylas'}</span>
+            </a>
           )}
           <button
             type="button"
@@ -1539,6 +1555,33 @@ export default function GmailClient({
               <div className="alert-banner alert-danger" style={{ marginBottom: 14 }}>
                 <AlertCircle size={16} />
                 <span>{appPasswordError}</span>
+              </div>
+            )}
+
+            {nylasConfigured && (
+              <div style={{ marginBottom: 18 }}>
+                <a
+                  href="/api/auth/nylas?next=/emails"
+                  className="btn btn-primary"
+                  style={{ width: '100%', justifyContent: 'center', padding: '0.72rem' }}
+                >
+                  <Mail size={16} />
+                  <span>Connect Gmail via Nylas (1-Click, No Warning)</span>
+                </a>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    margin: '16px 0 0',
+                    color: 'var(--text-muted)',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                  <span>or use Gmail App Password</span>
+                  <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                </div>
               </div>
             )}
 
@@ -3133,6 +3176,33 @@ export default function GmailClient({
               <div className="alert-banner alert-danger" style={{ marginBottom: 12 }}>
                 <AlertCircle size={15} />
                 <span>{appPasswordError}</span>
+              </div>
+            )}
+
+            {nylasConfigured && (
+              <div style={{ marginBottom: 18 }}>
+                <a
+                  href="/api/auth/nylas?next=/emails"
+                  className="btn btn-primary"
+                  style={{ width: '100%', justifyContent: 'center', padding: '0.72rem' }}
+                >
+                  <Mail size={16} />
+                  <span>Connect Gmail via Nylas (1-Click, No Warning)</span>
+                </a>
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.75rem',
+                    margin: '16px 0 0',
+                    color: 'var(--text-muted)',
+                    fontSize: '0.78rem',
+                  }}
+                >
+                  <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                  <span>or use Gmail App Password</span>
+                  <div style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+                </div>
               </div>
             )}
 

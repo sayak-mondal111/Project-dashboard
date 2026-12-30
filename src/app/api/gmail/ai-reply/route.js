@@ -3,6 +3,7 @@ import { draftEmailReplyWithGemini, getGeminiConfig } from '@/lib/gemini';
 import { extractHeader, gmailFetch, parseGmailPayload } from '@/lib/gmail-api';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { getImapMessageDetail, isImapMessageId } from '@/lib/gmail-imap';
+import { getNylasMessageDetail, isNylasMessageId } from '@/lib/nylas';
 import { getSessionFromRequest, GMAIL_FALLBACK_COOKIE_NAME } from '@/lib/session';
 
 export const dynamic = 'force-dynamic';
@@ -30,7 +31,20 @@ export async function POST(request) {
     if (!emailData && body?.messageId) {
       const fallbackCookie = request.cookies.get(GMAIL_FALLBACK_COOKIE_NAME)?.value || null;
       const creds = await getGmailConnectionCredentials(session, fallbackCookie);
-      if (creds.mode === 'imap' || isImapMessageId(body.messageId)) {
+      if (creds.mode === 'nylas' || isNylasMessageId(body.messageId)) {
+        const detail = await getNylasMessageDetail({
+          grantId: creds.grantId,
+          messageId: body.messageId,
+        });
+        emailData = {
+          from: detail.from,
+          to: detail.to,
+          subject: detail.subject,
+          snippet: detail.snippet,
+          bodyText: detail.bodyText,
+          bodyHtml: detail.bodyHtml,
+        };
+      } else if (creds.mode === 'imap' || isImapMessageId(body.messageId)) {
         const detail = await getImapMessageDetail({
           gmailAddress: creds.gmailAddress,
           appPassword: creds.appPassword,

@@ -8,6 +8,7 @@ import {
 } from '@/lib/gmail-api';
 import { getGmailConnectionCredentials } from '@/lib/gmail-auth';
 import { listImapMessages } from '@/lib/gmail-imap';
+import { listNylasMessages } from '@/lib/nylas';
 import {
   getCookieOptions,
   getSessionFromRequest,
@@ -79,7 +80,18 @@ export async function GET(request) {
     let nextPageToken = null;
     let resultSizeEstimate = 0;
 
-    if (creds.mode === 'imap') {
+    if (creds.mode === 'nylas') {
+      const nRes = await listNylasMessages({
+        grantId: creds.grantId,
+        folder,
+        q,
+        maxResults: Math.min(maxResults, 50),
+        pageToken,
+      });
+      resultMessages = nRes.messages;
+      nextPageToken = nRes.nextPageToken;
+      resultSizeEstimate = nRes.resultSizeEstimate;
+    } else if (creds.mode === 'imap') {
       const imapRes = await listImapMessages({
         gmailAddress: creds.gmailAddress,
         appPassword: creds.appPassword,
